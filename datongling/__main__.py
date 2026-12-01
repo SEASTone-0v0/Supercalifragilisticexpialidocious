@@ -164,7 +164,7 @@ def check():
             section = "字体与渲染器"
             from .renderers import FONT, stage
             from .schemas import SheetIR
-            ir = SheetIR(title="体检", formats=["docx","xlsx","pdf","md","html"],
+            ir = SheetIR(title="体检", formats=["docx","xlsx","pdf","pptx","md","html"],
                          tabs=[dict(name="自检",columns=[dict(name="项目")],rows=[["中文"]])])
             with stage({**cfg,"render":{"font_path":FONT}},ir,ident,1,datetime.now().date()) as (files,publish):
                 publish()
@@ -210,7 +210,7 @@ def main():
     task.add_argument("text")
     task.add_argument("-f",dest="files",type=Path,action="extend",nargs="+",default=[])
     cmds.add_parser("todo").add_argument("command",nargs="*")
-    for name in ("serve","check","rebuild"):
+    for name in ("serve","check","rebuild","backup"):
         cmds.add_parser(name)
     cmds.add_parser("bg").add_argument("action", choices=("start","status","stop"), nargs="?", default="start")
     args = parser.parse_args()
@@ -238,7 +238,10 @@ def main():
         return 0
     from .exporter import refresh_views
     inbox = open_inbox()
-    if args.cmd=="rebuild":
+    if args.cmd=="backup":
+        from zoneinfo import ZoneInfo
+        inbox.db.daily_maintenance(datetime.now(ZoneInfo(cfg["app"]["timezone"])),force=True)
+    elif args.cmd=="rebuild":
         refresh_views(inbox.db,cfg,rebuild=True)
     elif args.cmd=="todo":
         from .timeparse import try_handle_quick_command

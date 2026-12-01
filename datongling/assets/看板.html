@@ -29,6 +29,7 @@ for (const t of data.todos) {
   const row = add(get("todos"),"article","#"+t.id+" · "+t.title);
   add(row,"small",t.status === "[待确认时间]" ? t.status : t.due+" · "+t.status);
   if(t.status === "待办" && Date.now() >= (t.due_at+(t.all_day ? 86400 : 0))*1000) add(row,"span","逾期").className="badge late";
+  if(t.rrule) add(row,"span","🔁 周期").className="badge";
   if(t.priority==="high") add(row,"span","高优").className="badge high";
 }
 for (const task of data.tasks) {

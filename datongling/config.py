@@ -21,6 +21,31 @@ def safe_data_path(data_dir, target):
         raise ValueError("不支持设备路径或备用数据流")
     return path
 
+def preview_signature(root,path,expiry):
+    import hmac
+    from tempfile import NamedTemporaryFile
+    key = safe_data_path(root,"preview.key")
+    if not key.exists():
+        with NamedTemporaryFile(dir=root,delete=False) as tmp:
+            tmp.write(os.urandom(32))
+        try:
+            os.link(tmp.name,key)
+        except FileExistsError:
+            pass
+        finally:
+            os.unlink(tmp.name)
+    secret = key.read_bytes()
+    if len(secret)!=32:
+        raise ValueError("预览密钥长度无效")
+    return hmac.digest(secret,f"{expiry}\n{path}".encode(),"sha256").hex()
+
+def signed_path(cfg,path,expiry=None):
+    import time
+    from urllib.parse import quote
+    expiry = int(time.time())+7*86400 if expiry is None else expiry
+    sig = preview_signature(cfg["data_dir"],path,expiry)
+    return f"{quote(path)}?exp={expiry}&sig={sig}"
+
 def is_loopback_host(host):
     try:
         return ipaddress.ip_address(host).is_loopback
@@ -108,6 +133,11 @@ def load_config(home=None, *, data_dir=None, initialize=True):
         return cfg
     for name in ("inbox", "artifacts", "journals", "logs"):
         safe_data_path(root, name).mkdir(parents=True, exist_ok=True)
+    try:
+        with safe_data_path(root,"偏好.md").open("x",encoding="utf8") as prefs:
+            prefs.write("# 逐行填写常用偏好，删除行首 # 启用\n# 公司抬头：\n# 落款：\n# 默认税率：\n# 行文风格：\n")
+    except FileExistsError:
+        pass
     path = safe_data_path(root, "logs/app.log")
     logger = logging.getLogger("datongling")
     for existing in list(logger.handlers):

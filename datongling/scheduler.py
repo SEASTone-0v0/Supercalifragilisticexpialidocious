@@ -3,7 +3,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from .db import SQL
+from .db import SQL, next_occurrence
 
 def guarded_loop(step):
     async def run(*args):
@@ -28,6 +28,7 @@ class Scheduler:
         self.db, self.cfg, self.adapters, self.now = db, cfg, adapters, now_fn
         self.zone = ZoneInfo(cfg["app"]["timezone"])
         self.last_tick = float("-inf")
+        self.tick_lock = asyncio.Lock()
 
     def tick(self):
         now = int(self.now())
@@ -58,6 +59,17 @@ class Scheduler:
                 start = datetime.combine(dt.date(), datetime.strptime(hour,"%H:%M").time(), self.zone)
                 if 0 <= now-start.timestamp() < 120*60:
                     self.digest(db,kind,dt)
+
+            midnight = dt.replace(hour=0,minute=0,second=0,microsecond=0)
+            for row in db.rows("SELECT * FROM todos WHERE rrule!='' AND status='open' AND due_at<?",(midnight.timestamp(),)):
+                following = next_occurrence(row,dt)
+                db.enqueue_delivery(f"roll:{row['id']}:{row['seq']}",row["chat_key"],f"漏期提醒 #{row['id']} {row['title']}，已顺延")
+                db.one("UPDATE todos SET due_at=?,remind_at=?,seq=seq+1,updated_at=?,notified_stage=0 WHERE id=?",
+                       (following,following-(0 if row["all_day"] else 900),now,row["id"]),write=True)
+
+        evening = datetime.combine(dt.date(),datetime.strptime(self.cfg["briefing"]["evening"],"%H:%M").time(),self.zone)
+        if 0 <= now-evening.timestamp() < 7200:
+            self.db.daily_maintenance(dt)
 
     def digest(self, db, kind, dt):
         midnight = dt.replace(hour=0,minute=0,second=0,microsecond=0)
@@ -104,14 +116,18 @@ class Scheduler:
                     db.record_reply(row["task_id"],str(msg))
         return True
 
+    async def tick_if_due(self):
+        async with self.tick_lock:
+            if self.now()-self.last_tick >= 30:
+                await asyncio.to_thread(self.tick)
+
     @guarded_loop
     async def run(self):
-        self.tick()
+        await self.tick_if_due()
         await asyncio.sleep(30)
 
     @guarded_loop
     async def outbox(self):
-        if self.now()-self.last_tick >= 30:
-            self.tick()
+        await self.tick_if_due()
         if not await self.deliver():
             await asyncio.sleep(1)

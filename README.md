@@ -18,7 +18,11 @@ uv run --frozen datongling ask "整理合同要点并周五提醒我" -f 合同.
 
 **企微**　启用 `wecom.enabled`，填写 `whitelist.wecom_users`，在 `.env` 填 `WECOM_BOT_ID` 与 `WECOM_BOT_SECRET`。
 
-**备份与迁移**　先停止服务并等单次 CLI 任务结束，再完整复制 `data/`。在 Linux 同版本项目中放回该目录，另行配置 `.env` 和 `config.toml`，运行 `uv sync --frozen && uv run --frozen datongling serve`。历史成品、索引与未完待办随数据目录恢复。
+**模板与周期**　上传公司表单或合同，说明“套用模板”并附填写材料。后续可指定原任务编号改稿。支持每周一、三等周期提醒，完成后自动顺延，取消后终止。
+
+**手机查看**　工作台的「打开看板」提供七天有效的只读链接。渠道附件受限时，可用 `[web].public_base_url` 指定手机可达的服务地址以接收预览链接。
+
+**备份与迁移**　晚报时自动在线备份数据库，也可运行 `datongling backup`，保留最近七份。完整迁移时先停止服务并等单次 CLI 任务结束，再完整复制 `data/`。在 Linux 同版本项目中放回该目录，另行配置 `.env` 和 `config.toml`，运行 `uv sync --frozen && uv run --frozen datongling serve`。历史成品、索引与未完待办随数据目录恢复。
 
 **Docker**　在 Linux 项目目录设置 `web.host = "0.0.0.0"` 并配置 `WEB_TOKEN` 后运行：
 

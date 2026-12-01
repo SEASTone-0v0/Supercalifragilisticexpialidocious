@@ -5,7 +5,7 @@ from tempfile import NamedTemporaryFile
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from icalendar import Alarm, Calendar, Todo
+from icalendar import Alarm, Calendar, Event, Todo, vRecur
 
 from .config import ASSETS, safe_data_path
 
@@ -42,21 +42,27 @@ def calendar_bytes(todos, zone):
     for row in todos:
         if row["status"] == "pending_confirmation":
             continue
-        item = Todo()
+        repeating = bool(row['rrule'])
+        item = Event() if repeating else Todo()
         due = datetime.fromtimestamp(row["due_at"], UTC)
         item.add("uid", row["uid"])
         item.add("dtstamp", datetime.fromtimestamp(row["updated_at"], UTC))
         item.add("summary", row["title"])
         item.add("sequence", row["seq"])
-        item.add("status", {"open":"NEEDS-ACTION","done":"COMPLETED","cancelled":"CANCELLED"}[row["status"]])
-        item.add("due", due.astimezone(zone).date() if row["all_day"] else due)
+        if repeating:
+            item.add("dtstart",due.astimezone(zone).date() if row["all_day"] else due.astimezone(zone))
+            item.add("rrule",vRecur.from_ical(row["rrule"]))
+            item.add("status","CANCELLED" if row["status"]=="cancelled" else "CONFIRMED")
+        else:
+            item.add("status", {"open":"NEEDS-ACTION","done":"COMPLETED","cancelled":"CANCELLED"}[row["status"]])
+            item.add("due", due.astimezone(zone).date() if row["all_day"] else due)
         if row["completed_at"] is not None:
             item.add("completed", datetime.fromtimestamp(row["completed_at"], UTC))
         if row["status"] == "open" and not row["all_day"]:
             alarm = Alarm()
             alarm.add("action", "DISPLAY")
             alarm.add("description", row["title"])
-            alarm.add("trigger", timedelta(minutes=-15), parameters={"RELATED":"END"})
+            alarm.add("trigger", timedelta(minutes=-15), parameters={"RELATED":"START" if repeating else "END"})
             item.add_component(alarm)
         cal.add_component(item)
     return cal.to_ical()
@@ -108,8 +114,10 @@ def refresh_views(db, cfg, now_dt=None, *, rebuild=False):
         write_journal(safe_data_path(root,f"journals/{d}.md"), d, daily_tasks,
                       [t for t in todos if d in map(day,(t["created_at"],t["updated_at"],t["due_at"]))],
                       [e for e in events if e["date_local"] == d], rebuild or d == today)
-    board = {"generated_at":(now_dt or datetime.now(zone)).isoformat(), "tasks":list(tasks.values()), "events":events[-30:][::-1], "todos":[
-        {**{k:t[k] for k in ("id","title","priority","due_at","all_day")}, "status":STATUS[t["status"]], "due":
+    now = (now_dt or datetime.now(zone)).timestamp()
+    todos = [r for r in todos if r["status"] in ("open","pending_confirmation") or r["updated_at"] >= now-30*86400]
+    board = {"generated_at":(now_dt or datetime.now(zone)).isoformat(), "tasks":list(tasks.values())[:200], "events":events[-30:][::-1], "todos":[
+        {**{k:t[k] for k in ("id","title","priority","due_at","all_day","rrule")}, "status":STATUS[t["status"]], "due":
          datetime.fromtimestamp(t["due_at"],zone).strftime("%m-%d" if t["all_day"] else "%m-%d %H:%M")} for t in todos]}
     payload = json.dumps(board, ensure_ascii=False).replace("</", "<\\/").replace("\u2028","\\u2028").replace("\u2029","\\u2029")
     atomic_write(safe_data_path(root,"board-data.js"), "window.__BOARD_DATA__ = "+payload+";\n")

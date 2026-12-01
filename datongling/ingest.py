@@ -3,7 +3,9 @@ import os, re, time
 from contextlib import aclosing, asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 from tempfile import NamedTemporaryFile
 from urllib.parse import urljoin
 from zoneinfo import ZoneInfo
@@ -90,6 +92,8 @@ async def store_attachment(root, name, chunks, created_at):
                 os.replace(temp,path)
             elif file_hash(path) != sha:
                 raise ValueError("收件缓存摘要冲突")
+            else:
+                os.utime(path,None)
             return AttachmentRef(name=name, rel_path=path.relative_to(root).as_posix(), sha256=sha)
     finally:
         temp.unlink(missing_ok=True)
@@ -133,6 +137,8 @@ def picture(data):
 def extract_attachment(root, ref):
     path = safe_data_path(root, ref.rel_path)
     texts, images, ext = [], [], path.suffix.lower()
+    if ext == ".zip":
+        return extract_zip(path,ref.name)
     if ext == ".pdf":
         import pymupdf
         with pymupdf.open(path) as pdf:
@@ -146,36 +152,50 @@ def extract_attachment(root, ref):
         for p in doc.paragraphs:
             style = re.fullmatch(r"Heading ([1-9])", p.style.name)
             texts.append(("#"*int(style[1])+" " if style else "") + p.text)
-        for table in doc.tables:
+        from .templates import template_paragraphs
+        tokens = dict.fromkeys(token for paragraph in template_paragraphs(doc)
+                               for token in re.findall(r"\{\{[^{}]+\}\}|【[^【】]+】",paragraph.text))
+        texts.append("模板附件 "+ref.rel_path+"，表格坐标从 0 开始。占位符："+"、".join(tokens))
+        for index,table in enumerate(doc.tables):
+            texts.append(f"table={index}")
             for i, row in enumerate(table.rows):
+                texts.extend(f"row={i} col={j} {cell.text}" for j,cell in enumerate(row.cells) if cell.text)
                 texts.append("| " + " | ".join(c.text for c in row.cells) + " |")
                 if i == 0:
                     texts.append("|" + "---|"*len(row.cells))
     elif ext == ".xlsx":
         from openpyxl import load_workbook
-        book = load_workbook(path, read_only=True, data_only=True)
+        texts.append("模板附件 "+ref.rel_path)
+        book = load_workbook(path, data_only=False)
         try:
             for sheet in book:
-                rows = sheet.values
-                headers = next(rows, ())
-                texts.extend([sheet.title, str(headers)])
+                texts.append(f"{sheet.title} 合并区域 {sheet.merged_cells}")
                 sums = {}
-                for i, row in enumerate(rows):
-                    if i < 150:
-                        texts.append(str(row))
-                    for col, value in enumerate(row):
-                        if type(value) in (int, float):
-                            sums[col] = sums.get(col, 0) + value
-                texts.append(str([(headers[c], v) for c, v in sums.items()]))
+                for cell in sheet._cells.values():
+                    value = cell.value
+                    if value is not None and (cell.row<=151 or isinstance(value,str)):
+                        texts.append(f"{cell.coordinate}={value}")
+                    if cell.row>1 and type(value) in (int,float):
+                        sums[cell.column] = sums.get(cell.column,0)+value
+                texts.append(str([(sheet.cell(1,c).value,v) for c,v in sums.items()]))
         finally:
             book.close()
     elif ext in (".png", ".jpeg", ".jpg", ".webp", ".bmp", ".gif"):
         from PIL import Image
         with Image.open(path) as im:
-            im.thumbnail((2048, 2048))
-            with io.BytesIO() as buf:
-                im.convert("RGB").save(buf, format="PNG")
-                images.append(picture(buf.getvalue()))
+            if im.height > 2048 and im.height > 2.5*im.width:
+                width = min(im.width,1600)
+                scaled = im.resize((width,round(im.height*width/im.width)),Image.Resampling.LANCZOS) if width<im.width else im
+                step = max(1680,(scaled.height-120+7)//8)
+                slices = (scaled.crop((0,y,width,min(y+step+120,scaled.height)))
+                          for y in range(0,max(1,scaled.height-120),step))
+            else:
+                im.thumbnail((2048,2048))
+                slices = [im]
+            for part in slices:
+                with io.BytesIO() as buf:
+                    part.convert("RGB").save(buf,format="PNG")
+                    images.append(picture(buf.getvalue()))
     elif ext == ".pptx":
         from zipfile import ZipFile
         from xml.etree import ElementTree
@@ -192,6 +212,41 @@ def extract_attachment(root, ref):
     else:
         texts.append("【无法解析此附件格式，请提供文本或现代 Office 文件】")
     return wrap_untrusted(ref.name, "\n".join(texts)), images
+
+def extract_zip(path,name):
+    limit, used, count = 50*1024**2, 0, 0
+    texts, images = [], []
+    with ZipFile(path) as archive, TemporaryDirectory() as folder:
+        for item in archive.infolist():
+            label = item.filename
+            if not item.flag_bits & 0x800:
+                try:
+                    label = label.encode("cp437").decode("gb18030")
+                except UnicodeError:
+                    pass
+            member = PureWindowsPath(label)
+            if (item.is_dir() or member.anchor or ".." in member.parts or ":" in label
+                    or "__MACOSX" in member.parts or member.name==".DS_Store" or member.suffix.lower()==".zip"):
+                continue
+            if count >= 30 or item.file_size > limit-used:
+                continue
+            count += 1
+            used += item.file_size
+            target = Path(folder)/(str(count)+member.suffix.lower())
+            try:
+                target.write_bytes(archive.read(item))
+                if member.suffix.lower() in (".docx",".xlsx",".pptx"):
+                    with ZipFile(target) as office:
+                        expanded = sum(entry.file_size for entry in office.infolist())
+                    if expanded > limit-used:
+                        continue
+                    used += expanded
+                part,pics = extract_attachment(folder,AttachmentRef(name=label,rel_path=target.name))
+                texts.append(part)
+                images.extend(pics)
+            except Exception as exc:
+                texts.append(wrap_untrusted(label,f"【附件未读取: {type(exc).__name__}】"))
+    return wrap_untrusted(name,"\n".join(texts)), images
 
 @dataclass
 class Group:

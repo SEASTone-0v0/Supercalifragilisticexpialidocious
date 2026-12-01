@@ -38,7 +38,7 @@ SELECT t.* FROM tasks_fts f JOIN tasks t ON t.id=f.rowid
 WHERE tasks_fts MATCH ? AND t.chat_key=? ORDER BY rank LIMIT 15
 
 -- search_by_substring
-SELECT * FROM tasks WHERE chat_key=? AND (instr(title,?) OR instr(summary_capsule,?))
+SELECT * FROM tasks WHERE chat_key=? AND (title LIKE ? ESCAPE '\' OR summary_capsule LIKE ? ESCAPE '\')
 ORDER BY updated_at DESC,id DESC LIMIT 15
 
 -- add_revision
@@ -51,7 +51,7 @@ AND status='running' AND lease_token=? AND lease_until>? RETURNING latest_ver
 
 -- create_todo
 INSERT INTO todos(chat_key,title,due_at,remind_at,all_day,raw_time_expr,
-task_id,priority,confidence,created_at,updated_at,uid) VALUES(?,?,?,?,?,?,?,?,?,?,?,'')
+task_id,priority,confidence,created_at,updated_at,rrule,uid) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'')
 
 -- record_todo_event
 INSERT INTO events(todo_id,date_local,time_local,kind,dedupe_key,markdown_line,

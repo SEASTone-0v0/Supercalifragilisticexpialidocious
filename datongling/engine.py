@@ -27,7 +27,17 @@ def history(db, parent):
     row = db.one("SELECT structured_spec FROM task_revisions WHERE task_id=? AND version=?",
                  (parent["id"],parent["latest_ver"]))
     spec = compact(json.loads(row[0])) if row else "{}"
-    capsule = compact(json.loads(parent["summary_capsule"]))
+    summary = json.loads(parent["summary_capsule"])
+    capsule = compact(summary)
+    if "key_facts" in summary and text_tokens(capsule)>min(600,1999-text_tokens(spec)):
+        remaining = min(600,1999-text_tokens(spec))-text_tokens(compact({**summary,"key_facts":[]}))
+        facts = []
+        for fact in summary["key_facts"]:
+            remaining -= text_tokens(compact(fact))+1
+            if remaining<0:
+                break
+            facts.append(fact)
+        capsule = compact({**summary,"key_facts":facts})
     spec_size, capsule_size = text_tokens(spec), text_tokens(capsule)
     if spec_size>1800 or capsule_size>600 or spec_size+capsule_size>1999:
         raise Clarify("上版蓝图超出历史上下文预算，请附上需要修改的表页或段落。")
@@ -138,6 +148,12 @@ class Engine:
                 materials.append(wrap_untrusted(link,f"【链接未抓取: {exc if isinstance(exc,ValueError) else reason}】"))
         anchors = build_14d_anchor_table(base,self.zone.key)
         prompt = f"当前任务：{text}\n原始时间：{base.isoformat()}\n{anchors}\n" + "\n".join(materials)
+        prefs_path = safe_data_path(self.cfg["data_dir"],"偏好.md")
+        if prefs_path.exists():
+            prefs = "\n".join(line for line in prefs_path.read_text("utf8").splitlines() if line.strip() and not line.lstrip().startswith("#"))
+            prefs = prefs.encode("utf8")[:600].decode("utf8","ignore")
+            if prefs:
+                prompt += "\n常驻偏好："+prefs
         if not parent:
             if quoted := re.search(r"[《「“]([^》」”]{1,64})[》」”]",text):
                 hits = [r for r in db.search_tasks(chat,quoted[1]) if r["latest_ver"] and r["status"]=="done"]
@@ -150,8 +166,10 @@ class Engine:
         heavy = bool(re.search(r"!gpt|用\s*gpt",text,re.I))
         role = "heavy_ace" if heavy else "multimodal_long" if images or len(prompt)>50_000 else "fast_extract"
         extraction = prompt+("\n已锁定父任务，仅抽取本次修改要求。" if parent and parent["status"]=="done" else extra)
-        extraction += "\n材料齐全时，文档和提醒可一起返回：intent=doc，填写 deliverable 和 todos，每项提醒只写一次。"
+        extraction += "\n材料齐全时，文档和提醒可一起返回：intent=doc，填写 deliverable 和 todos，每项提醒只写一次。raw_time_expr 照录完整周期和时刻，例如每周一、三下午4点。"
         try:
+            if any(item.get("name","").lower().endswith((".xlsx",".docx")) for m in messages for item in json.loads(m["attachments_json"])):
+                extraction += "\n用户要求套用原模板时，返回 template_xlsx 或 template_docx，template_path 取附件相对路径。原表公式留空不改。"
             response = await self.router.call(role,extraction,ExtractionResult,images)
         except InvalidStructure:
             if heavy or not re.search("跨表|跨多|多表|交叉核对",text):
@@ -179,6 +197,11 @@ class Engine:
             note = response.note or note
         if parent and result.deliverable and (ir := result.deliverable.blueprint).kind == "sheet" and "xlsx" not in ir.formats:
             ir.formats.insert(0,"xlsx")
+        if result.deliverable and result.deliverable.blueprint.kind.startswith("template_"):
+            from .templates import validate_source
+            prior = db.one("SELECT structured_spec FROM task_revisions WHERE task_id=? AND version=?",
+                           (parent["id"],parent["latest_ver"])) if parent else None
+            validate_source(result.deliverable.blueprint,messages,json.loads(prior[0]) if prior else {})
         await asyncio.to_thread(self._commit,task,parent,result,text,response.model,note,base)
 
     async def _loop(self, chat, prompt, context, result, heavy, images):
@@ -225,7 +248,17 @@ class Engine:
         with prepared as (files,publish), self.db.batch() as db:
             if not db.finish_task(work,token,"done",self.clock()):
                 raise RuntimeError("任务租约已失效")
-            capsule = compact({"goal":result.title[:100],"key_facts":[]})
+            facts = [v.title for v,_ in todos]
+            if blueprint:
+                facts.append(blueprint.title)
+                for tab in getattr(blueprint,"tabs",[]):
+                    facts.extend([tab.name,*(column.name for column in tab.columns)])
+                for block in getattr(blueprint,"blocks",[]):
+                    if block.kind=="heading":
+                        facts.append(block.text)
+                    elif block.kind=="table":
+                        facts.extend(block.headers)
+            capsule = compact({"goal":result.title[:100],"key_facts":list(dict.fromkeys(facts))})
             if not db.one(SQL["complete_revision"],(result.title,result.intent,ver,capsule,t,target,chat,previous),write=True):
                 raise Clarify("原稿刚刚更新，请确认基于最新版继续修改。")
             db.one(SQL["add_revision"],(target,ver,text,blueprint.model_dump_json()
@@ -236,14 +269,15 @@ class Engine:
             reply = f"T{target:03} v{ver} {result.reply_text or result.title}"
             for draft,due in todos:
                 todo = db.create_todo(chat,draft.title,int((due.due or base).timestamp()),task_id=target,
-                    all_day=due.all_day,raw_time_expr=draft.raw_time_expr,priority=draft.priority,
+                    rrule=due.rrule,all_day=due.all_day,raw_time_expr=draft.raw_time_expr,priority=draft.priority,
                     confidence=min(draft.confidence,due.confidence),now=t)
                 if not due.due or min(due.confidence,draft.confidence)<.6:
                     db.one("UPDATE todos SET status='pending_confirmation' WHERE id=?", (todo,),write=True)
                     reply += f"\n请确认 #{todo} 的截止时间。"
             key = f"revision:{target}:{ver}"
             db.append_event("revision",key,reply,now,task_id=target)
-            db.enqueue_delivery(key,chat,reply+note,files,target)
+            warnings = dict.fromkeys(f["warning"] for f in files if f.get("warning"))
+            db.enqueue_delivery(key,chat,"\n".join([reply+note,*warnings]),files,target)
             if publish:
                 if publish.target.exists():
                     raise FileExistsError(publish.target)

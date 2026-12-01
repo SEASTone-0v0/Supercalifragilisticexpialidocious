@@ -49,7 +49,7 @@ def test_clean_room():
     assert "__main__" in modules
     assert modules <= {
         "__main__", "config", "db", "schemas", "llm", "ingest", "timeparse", "engine",
-        "renderers", "scheduler", "exporter", "web_local", "adapters",
+        "renderers", "scheduler", "exporter", "web_local", "adapters", "templates",
     }
 
 

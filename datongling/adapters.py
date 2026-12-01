@@ -9,7 +9,7 @@ import httpx
 import websockets
 from aibot import WSClient, WSClientOptions, decrypt_file
 
-from .config import is_loopback_host, is_sender_allowed, safe_data_path
+from .config import signed_path, is_loopback_host, is_sender_allowed, safe_data_path
 from .ingest import attachment_scope, store_attachment, public_stream
 from .scheduler import AmbiguousDeliveryError, DeliveryRejected, guarded_loop
 from .schemas import InboundEnvelope
@@ -27,6 +27,12 @@ async def attachment(inbox, env, url, name, aes=None):
                     async for chunk in response.aiter_bytes():
                         yield chunk
             env.attachments.append(await store_attachment(inbox.cfg["data_dir"],headers.get_filename() or name,chunks(),datetime.fromtimestamp(env.created_at)))
+
+def preview_link(cfg,item):
+    base = cfg.get("web",{}).get("public_base_url","").rstrip("/")
+    if base:
+        return base+signed_path(cfg,"/preview/"+item["rel_path"].removeprefix("artifacts/"))
+    return ""
 
 class OneBot:
     def __init__(self, inbox):
@@ -119,17 +125,21 @@ class OneBot:
         dest = {"group_id" if kind=="group" else "user_id":int(target)}
         remote = self.cfg.get("cross_container",not is_loopback_host(urlsplit(self.cfg["ws_url"]).hostname))
         accepted, receipts = False, []
+        text = row['text_body']
         try:
             for item in json.loads(row["files_json"]):
                 path = safe_data_path(self.inbox.cfg["data_dir"],item["rel_path"])
                 if remote and path.stat().st_size > 20*1024**2:
+                    if url := preview_link(self.inbox.cfg,item):
+                        text += "\n"+url
+                        continue
                     raise ValueError("跨机文件超过 20 MB")
                 file = "base64://"+base64.b64encode(path.read_bytes()).decode() if remote else str(path)
                 ack = await self.api(f"upload_{kind}_file",**dest,file=file,name=item["name"])
                 accepted = True
                 if "message_id" in ack:
                     receipts.append(ack["message_id"])
-            ack = await self.api(f"send_{kind}_msg",**dest,message=row["text_body"],auto_escape=True)
+            ack = await self.api(f"send_{kind}_msg",**dest,message=text,auto_escape=True)
             return receipts + ([ack["message_id"]] if "message_id" in ack else [])
         except Exception as exc:
             if accepted:
@@ -178,6 +188,9 @@ class WeCom:
         env = InboundEnvelope(channel="wecom",chat_key="wecom:"+target,sender_id=uid,msg_id=b["msgid"],
             reply_to_msg_id=b.get("quote",{}).get("msgid"),created_at=int(b.get("create_time",time.time())),
             raw_text="\n".join(p["text"]["content"] for p in parts if p.get("msgtype")=="text"))
+        for part in parts:
+            if transcript := part.get("voice",{}).get("content"):
+                env.raw_text += "\n【语音转写】"+transcript
         async def prepare(env):
             for p in parts:
                 if (v := p.get("file") or p.get("image")):
@@ -215,7 +228,7 @@ class WeCom:
             except (RuntimeError,OSError) as exc:
                 if not str(exc).startswith("Reply ack error:"):
                     raise AmbiguousDeliveryError() from exc
-                text += "\n已保存至服务端本地工作台，请在电脑端打开查看。"
+                text += "\n"+(preview_link(self.inbox.cfg,item) or "已保存至服务端本地工作台，请在电脑端打开查看。")
         try:
             await send("markdown",content=text)
         except (RuntimeError,OSError) as exc:

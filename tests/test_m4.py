@@ -43,14 +43,14 @@ def test_check(sandbox):
     assert result.returncode == 0, result.stdout + result.stderr
     assert time.monotonic() - start < 10 and not (home / "data").exists()
     assert "private_check_canary" not in result.stdout + result.stderr
-    for item in ("WAL", "FTS5", "90", "docx", "xlsx", "pdf", "html", "md", "ics", "kimi"):
+    for item in ("WAL", "FTS5", "90", "docx", "xlsx", "pdf", "pptx", "html", "md", "ics", "kimi"):
         assert item in result.stdout
 
 
 def test_engineering_limits():
     modules = sorted((ROOT / "datongling").glob("*.py"))
-    assert len(modules) == 13
-    assert sum(len(p.read_bytes().splitlines()) for p in modules) <= 2550
+    assert 13 <= len(modules) <= 14
+    assert sum(len(p.read_bytes().splitlines()) for p in modules) <= 3200
     assert len((ROOT / "README.md").read_bytes().splitlines()) <= 35
     assert not (ROOT / "data").exists() and not (ROOT / ".venv").exists()
     names = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")

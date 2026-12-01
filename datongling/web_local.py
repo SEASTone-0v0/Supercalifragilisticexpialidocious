@@ -1,4 +1,4 @@
-import asyncio, hmac, os, time
+import asyncio, html, hmac, os, time
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
@@ -11,7 +11,7 @@ from dotenv import set_key
 from pydantic import BaseModel
 
 from .db import SQL
-from .config import ASSETS, safe_data_path, is_loopback_host, provider_access, provider_status
+from .config import ASSETS, signed_path, preview_signature, safe_data_path, is_loopback_host, provider_access, provider_status
 from .llm import Router, http_client
 from .exporter import artifact_links, calendar_bytes
 from .ingest import store_attachment
@@ -35,7 +35,14 @@ def create_app(inbox):
     async def guard(req, handler):
         secret = (calendar if req.path=="/calendar.ics" else "") or token
         supplied = req.headers.get("Authorization","").removeprefix("Bearer ") or req.query.get("token","")
-        if secret and not hmac.compare_digest(secret.encode(),supplied.encode()):
+        board = req.path in ("/board","/board-data.js")
+        preview = req.path.startswith("/preview/")
+        if preview or board and ("sig" in req.query or "exp" in req.query):
+            expiry = req.query.get("exp","")
+            if not (expiry.isascii() and expiry.isdigit() and len(expiry)<=12 and int(expiry)>time.time()
+                    and hmac.compare_digest(preview_signature(root,req.path,expiry).encode(),req.query.get("sig","").encode())):
+                raise web.HTTPForbidden()
+        elif secret and not (local and board) and not hmac.compare_digest(secret.encode(),supplied.encode()):
             raise web.HTTPUnauthorized()
         if local and req.url.host not in ("localhost","127.0.0.1","::1",host):
             raise web.HTTPForbidden()
@@ -57,12 +64,25 @@ def create_app(inbox):
         versions = rows("SELECT task_id,version,artifacts_json FROM task_revisions WHERE staging_dir IS NULL ORDER BY version")
         for v in versions:
             v["files"] = artifact_links(root,v.pop("artifacts_json"))
-        return web.json_response(dict(tasks=rows("SELECT id,title,status FROM tasks ORDER BY id DESC"),versions=versions,
-            todos=rows("SELECT id,title,status,due_at FROM todos ORDER BY due_at"),
+        return web.json_response(dict(board=signed_path(cfg,"/board"),tasks=rows("SELECT id,title,status FROM tasks ORDER BY id DESC"),versions=versions,
+            todos=rows("SELECT id,title,status,due_at,rrule,seq FROM todos ORDER BY due_at"),
             deliveries=rows(SQL["workbench_deliveries"]),
             keys={p:provider_status(v) for p,v in providers.items() if "cli" not in v},
             agents={p:provider_status(v) for p,v in providers.items() if "cli" in v},
             editable=[p for p,v in providers.items() if "api_key_env" in v and "cli" not in v]))
+    @routes.view("/api/preferences")
+    async def preferences(req):
+        from .exporter import atomic_write
+        path = safe_data_path(root,"偏好.md")
+        if req.method=="GET":
+            return web.json_response({"text":path.read_text("utf8")})
+        if req.method!="POST":
+            raise web.HTTPMethodNotAllowed(req.method,["GET","POST"])
+        value = (await req.json())["text"]
+        if not isinstance(value,str) or len(value)>64000:
+            raise web.HTTPBadRequest()
+        atomic_write(path,value)
+        return web.json_response({"result":"偏好已保存"})
     @routes.post("/api/ask")
     async def ask(req):
         fields, files = {}, []
@@ -87,11 +107,15 @@ def create_app(inbox):
         return web.json_response({"result":getattr(result,"reply_text",result)})
     @routes.post("/api/todos/{id:\\d+}/action")
     async def action(req):
-        row = db.one("SELECT chat_key FROM todos WHERE id=?", (req.match_info["id"],))
-        if not row:
-            raise web.HTTPNotFound()
-        cmd = "#"+req.match_info["id"]+" "+(await req.json())["action"]
-        reply = try_handle_quick_command(db,cfg,row[0],cmd,datetime.now(zone))
+        action = await req.json()
+        with db.batch() as tx:
+            row = tx.one("SELECT chat_key,seq FROM todos WHERE id=?", (req.match_info["id"],))
+            if not row:
+                raise web.HTTPNotFound()
+            if action.get("seq",row["seq"]) != row["seq"]:
+                raise web.HTTPConflict(text="待办已更新，请刷新后再操作")
+            cmd = "#"+req.match_info["id"]+" "+action["action"]
+            reply = try_handle_quick_command(tx,cfg,row[0],cmd,datetime.now(zone))
         return web.json_response({"result":reply.reply_text})
     @routes.post("/api/deliveries/{key}/retry")
     async def retry(req):
@@ -136,6 +160,18 @@ def create_app(inbox):
             set_key(str(cfg["home"]/".env"),name,value)
             os.environ[name] = value
         return web.json_response({"result":"已验证" if data.get("test") else "已保存"})
+    @routes.get("/board")
+    async def board(req):
+        page = (ASSETS/"看板.html").read_text("utf8")
+        if not local or req.query.get("sig"):
+            expiry = int(req.query["exp"]) if "exp" in req.query else None
+            url = signed_path(cfg,"/board-data.js",expiry)
+            page = page.replace("./board-data.js",html.escape(url,quote=True))
+        return web.Response(text=page,content_type="text/html",headers={"Referrer-Policy":"no-referrer","Cache-Control":"no-store"})
+    @routes.get("/board-data.js")
+    async def board_data(req):
+        return web.FileResponse(safe_data_path(root,"board-data.js"),headers={"Cross-Origin-Resource-Policy":"same-origin","Cache-Control":"no-store"})
+    @routes.get("/preview/{task:T[0-9]+}/{ver:v[0-9]+}/{name}",name="preview")
     @routes.get("/artifacts/{task:T[0-9]+}/{ver:v[0-9]+}/{name}")
     async def artifact(req):
         name = req.match_info["name"]
@@ -144,9 +180,12 @@ def create_app(inbox):
         path = safe_data_path(root,"artifacts/{task}/{ver}/{name}".format_map(req.match_info))
         if not path.is_relative_to(root/"artifacts") or not path.is_file():
             raise web.HTTPNotFound()
-        return web.FileResponse(path,headers={"Content-Disposition":"attachment","X-Content-Type-Options":"nosniff"})
+        inline = req.match_info.route.name=="preview" and path.suffix.lower() in (".pdf",".html")
+        return web.FileResponse(path,headers={"Content-Disposition":"inline" if inline else "attachment",
+            "X-Content-Type-Options":"nosniff","Content-Security-Policy":"sandbox; default-src 'none'; style-src 'unsafe-inline'",
+            "Cache-Control":"private, no-store","Referrer-Policy":"no-referrer"})
     @routes.get("/calendar.ics")
     async def ics(req):
-        return web.Response(body=calendar_bytes(db.rows("SELECT * FROM todos"),zone),content_type="text/calendar")
+        return web.Response(body=calendar_bytes(db.rows("SELECT * FROM todos WHERE status IN ('open','pending_confirmation') OR updated_at>=?",(time.time()-30*86400,)),zone),content_type="text/calendar")
     app.add_routes(routes)
     return app

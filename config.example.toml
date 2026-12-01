@@ -63,6 +63,7 @@ qq_groups = []
 wecom_users = []
 
 [web]
+public_base_url = ""
 host = "127.0.0.1"
 port = 18765
 token_env = "WEB_TOKEN"

@@ -13,12 +13,12 @@ article{padding:.5rem 0;border-top:1px solid #e4e8ea;white-space:pre-wrap;overfl
 @media(max-width:650px){main{display:block}body{padding:.6rem}}
 .badges{display:flex;flex-wrap:wrap;gap:.35rem}.badges span{font-size:.85rem;padding:.15rem .5rem;border-radius:.4rem;background:#eef2f3}.badges .ready{background:#d9eeeb;color:#175554}
 #drop.active{background:#d9eeeb;border:2px solid #246366}</style>
-<header><h1>大统领工作台</h1><output id="notice" role="status"></output></header>
+<header><h1>大统领工作台</h1><a id="board" href="/board">打开看板</a><output id="notice" role="status"></output></header>
 <main><div><section><h2>派发任务</h2><form id="ask"><textarea aria-label="任务内容" rows="3" placeholder="写下任务，或输入「待办」"></textarea>
 <div id="drop">拖入多个附件，或 <input type="file" multiple aria-label="选择附件"></div><div id="files"></div><button class="primary">提交任务（Ctrl+Enter）</button></form></section>
 <section hidden id="alerts"><h2>投递待核对</h2><small>请先查看对话是否已收到，再决定补发。</small><div id="issues"></div></section>
 <section><h2>任务与成品</h2><div id="tasks"></div></section><section><h2>本地回执</h2><div id="replies"></div></section></div>
-<div><section><h2>待办</h2><div id="todos"></div></section><section><h2>模型连接</h2><h3>API 密钥通道</h3><p id="http-status" class="badges"></p><h3>本机 Agent 通道（自动探测）</h3><p id="agent-status" class="badges"></p><form id="keys"><select aria-label="供应商"></select>
+<div><section><h2><label for="prefs">常驻偏好（偏好.md）</label></h2><textarea id="prefs" rows="5"></textarea><button id="save-prefs" disabled>保存偏好</button></section><section><h2>待办</h2><div id="todos"></div></section><section><h2>模型连接</h2><h3>API 密钥通道</h3><p id="http-status" class="badges"></p><h3>本机 Agent 通道（自动探测）</h3><p id="agent-status" class="badges"></p><form id="keys"><select aria-label="供应商"></select>
 <input type="password" autocomplete="new-password" aria-label="API Key" placeholder="输入新的 API Key">
 <button id="save-key">保存</button><button value="test">测试连接</button></form></section></div></main>
 <script>
@@ -34,11 +34,12 @@ async function act(path,data){try{const r=await api(path,data);$('#notice').text
  catch(e){$('#notice').textContent=e.message;return false}}
 function button(text,fn){const b=el('button',text);b.onclick=fn;return b}
 function list(id,rows,render){$(id).replaceChildren(...(rows.length?rows.map(render):[el('small','暂无记录')]))}
-async function refresh(){try{const s=await api('/api/state');
+async function refresh(){try{const s=await api('/api/state');$('#board').href=s.board;
  list('#tasks',s.tasks,t=>{const n=el('article','T'+String(t.id).padStart(3,'0')+' · '+t.title+' · '+(labels[t.status]||t.status));for(const v of s.versions.filter(v=>v.task_id===t.id)){
  const p=el('div','v'+v.version+' ');for(const f of v.files){const a=el('a',f.name);a.href=url(f.href);p.append(a)}n.append(p)}return n});
  list('#todos',s.todos,t=>{const n=el('article','#'+t.id+' '+t.title+' · '+(t.status==='pending_confirmation'?'':new Date(t.due_at*1000).toLocaleString())+' · '+(labels[t.status]||t.status));
- if(['open','pending_confirmation'].includes(t.status))for(const [text,action] of [['完成','ok'],['顺延 2 小时','+2h']])n.append(button(text,()=>act('/api/todos/'+t.id+'/action',{action})));return n});
+ if(t.rrule)n.append(el('span',' 🔁 周期'));
+ if(['open','pending_confirmation'].includes(t.status))for(const [text,action] of [['完成','ok'],['顺延 2 小时','+2h']])n.append(button(text,()=>act('/api/todos/'+t.id+'/action',{action,seq:t.seq})));return n});
  const issues=s.deliveries.filter(d=>d.status!=='sent');$('#alerts').hidden=!issues.length;
  list('#issues',issues,d=>{const names=JSON.parse(d.files_json).map(f=>f.name).join('、');
  const n=el('article',[d.status==='unknown'?'收件状态未知':'投递失败',d.chat_key,names,new Date(d.updated_at*1000).toLocaleString(),d.text_body].filter(Boolean).join(' · '));
@@ -67,5 +68,7 @@ $('textarea').onkeydown=e=>{if(e.ctrlKey&&e.key==='Enter'&&!submit.disabled){e.p
 $('#ask').onsubmit=async e=>{e.preventDefault();if(submit.disabled)return;const data=new FormData();data.set('text',$('textarea').value);for(const f of selected)data.append('file',f);
  submit.disabled=true;try{if(await act('/api/ask',data)){e.target.reset();selected.length=0;showFiles()}}finally{submit.disabled=false}};
 $('#keys').onsubmit=async e=>{e.preventDefault();const input=$('input[type=password]');if(await act('/api/config/keys',{provider:$('select').value,key:input.value,test:e.submitter.value==='test'}))input.value=''};
+api('/api/preferences').then(p=>{$('#prefs').value=p.text;$('#save-prefs').disabled=false}).catch(e=>$('#notice').textContent=e.message);
+$('#save-prefs').onclick=()=>act('/api/preferences',{text:$('#prefs').value});
 refresh();setInterval(refresh,3500);
 </script></html>

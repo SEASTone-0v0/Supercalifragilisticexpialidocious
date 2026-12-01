@@ -189,6 +189,70 @@ def markup(ir, fmt):
     return Template((ASSETS/"report.html").read_text("utf-8")).substitute(title=html.escape(ir.title),body=body)
 
 
+def pptx_file(path, ir, cfg, day):
+    from pptx import Presentation
+    from pptx.dml.color import RGBColor as Color
+    from pptx.util import Inches, Pt
+    from pptx.oxml.xmlchemy import OxmlElement as Node
+    deck = Presentation()
+    deck.slide_width,deck.slide_height = Inches(13.333), Inches(7.5)
+    family = cfg.get("render",{}).get("font_family","Microsoft YaHei")
+    def paint(fill,color):
+        fill.solid()
+        fill.fore_color.rgb = Color.from_string(color)
+    def write(frame,text,size,color):
+        frame.word_wrap = True
+        frame.text = text
+        for para in frame.paragraphs:
+            for run in para.runs:
+                run.font.name,run.font.size,run.font.color.rgb = family,Pt(size),Color.from_string(color)
+                ea = Node("a:ea")
+                ea.set("typeface",family)
+                run._r.get_or_add_rPr().append(ea)
+    def box(slide,x,y,w,h,text,size,color,background=None):
+        shape = slide.shapes.add_textbox(*(Inches(v) for v in (x,y,w,h)))
+        if background:
+            paint(shape.fill,background)
+        write(shape.text_frame,text,size,color)
+    def page(title):
+        slide = deck.slides.add_slide(deck.slide_layouts[6])
+        box(slide,0,0,13.333,1,title,30,"FFFFFF",BLUE)
+        return slide
+    cover = deck.slides.add_slide(deck.slide_layouts[6])
+    paint(cover.background.fill,BLUE)
+    box(cover,.8,2,11.8,1.6,ir.title,42,"FFFFFF")
+    box(cover,.8,4,11,.8,f"商务汇报   ·   {day:%Y-%m-%d}",22,"CEE0EF")
+    heading, pending_heading = ir.title, False
+    for b in blocks(ir):
+        if b.kind=="heading":
+            if pending_heading:
+                page(heading)
+            heading,pending_heading = b.text,True
+            continue
+        pending_heading = False
+        if b.kind=="table":
+            for col in range(0,len(b.headers),6):
+                for start in range(0,max(1,len(b.rows)),8):
+                    rows = [b.headers,*b.rows[start:start+8]]
+                    width = min(6,len(b.headers)-col)
+                    table = page(heading).shapes.add_table(len(rows),width,Inches(.5),Inches(1.35),
+                                Inches(12.3),Inches(.54*len(rows))).table
+                    for r,values in enumerate(rows):
+                        for c,value in enumerate(values[col:col+width]):
+                            cell = table.cell(r,c)
+                            paint(cell.fill,BLUE if not r else "EBF1F6")
+                            write(cell.text_frame,value,16,"FFFFFF" if not r else BLUE)
+        else:
+            lines = ["• "+s for s in b.items] if b.kind=="list" else [b.text]
+            import textwrap
+            wrapped = [part for line in lines for paragraph in line.splitlines()
+                       for part in textwrap.wrap(paragraph,width=34) or [""]]
+            for i in range(0,len(wrapped),8):
+                box(page(heading),.7,1.4,12,5.5,"\n".join(wrapped[i:i+8]),24,BLUE,"E4EEF8" if b.kind=="callout" else None)
+    if pending_heading:
+        page(heading)
+    deck.save(path)
+
 def verify(path, fmt):
     if not path.stat().st_size:
         raise ValueError("空文件")
@@ -196,6 +260,10 @@ def verify(path, fmt):
         Document(path)
     elif fmt == "xlsx":
         load_workbook(path, read_only=True).close()
+    elif fmt == "pptx":
+        from pptx import Presentation
+        if not len(Presentation(path).slides):
+            raise ValueError("空幻灯片")
     elif fmt == "pdf":
         with fitz.open(path) as pdf:
             if not len(pdf) or not pdf[0].get_text().strip():
@@ -228,12 +296,21 @@ def stage(cfg, ir, task, ver, day: date):
     folder = Path(temp.name)
     publication = Publication(folder, target)
     try:
-        for fmt in dict.fromkeys(ir.formats):
+        template = ir.kind.startswith("template_")
+        native = ir.kind.removeprefix("template_")
+        formats = [native,*ir.formats] if template else ir.formats
+        preview, warning = ir, ""
+        for fmt in dict.fromkeys(formats):
             name = f"{day:%Y%m%d}_{title}_T{task:03d}_v{ver}.{fmt}"
             path = safe_data_path(root, Path(folder)/name)
-            if fmt in ("docx","pdf"):
+            if template and fmt==native:
+                from .templates import fill_template
+                preview,warning = fill_template(root,ir,path,"pdf" in formats)
+            elif fmt=="pptx":
+                pptx_file(path,ir,cfg,day)
+            elif fmt in ("docx","pdf"):
                 renderer = docx_file if fmt == "docx" else pdf_file
-                renderer(path,ir,cfg)
+                renderer(path,preview,cfg)
             elif fmt == "xlsx":
                 xlsx_file(path, ir)
             else:
@@ -244,6 +321,8 @@ def stage(cfg, ir, task, ver, day: date):
                 sha = hashlib.file_digest(stream,"sha256").hexdigest()
             files.append(dict(name=name, fmt=fmt, rel_path=(target/name).relative_to(root).as_posix(),
                               sha256=sha, bytes=path.stat().st_size))
+        if warning:
+            files[0]['warning'] = warning
         yield files, publication
     finally:
         if not publication.retained:

@@ -13,6 +13,11 @@ SQL = dict(section.strip().split("\n",1) for section in
 def stamp(now=None):
     return int(time.time() if now is None else now)
 
+def next_occurrence(row, now):
+    from dateutil.rrule import rrulestr
+    due = datetime.fromtimestamp(row["due_at"], now.tzinfo)
+    return int(rrulestr(row["rrule"],dtstart=due).after(max(now,due)).timestamp())
+
 class Database:
     @classmethod
     def startup(cls, path):
@@ -25,9 +30,15 @@ class Database:
         with self.connect() as c:
             c.executescript(Path(__file__).with_name("schema.sql").read_text("utf-8"))
         with self.connect(True) as c:
-            for table,column,spec in [("messages","prepare_state","TEXT NOT NULL DEFAULT 'ready'"),("task_revisions","staging_dir","TEXT")]:
+            for table,column,spec in [("todos","rrule","TEXT NOT NULL DEFAULT ''"),("messages","prepare_state","TEXT NOT NULL DEFAULT 'ready'"),("task_revisions","staging_dir","TEXT")]:
                 if column not in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}:
                     c.execute(f"ALTER TABLE {table} ADD COLUMN {column} {spec}")
+
+            definition = c.execute("SELECT sql FROM sqlite_master WHERE name='tasks_fts'").fetchone()[0]
+            if "trigram" not in definition.lower():
+                c.execute("DROP TABLE tasks_fts")
+                c.execute("CREATE VIRTUAL TABLE tasks_fts USING fts5(title,summary_capsule,content='tasks',content_rowid='id',tokenize='trigram')")
+                c.execute("INSERT INTO tasks_fts(tasks_fts) VALUES('rebuild')")
 
     @contextmanager
     def connect(self, write=False):
@@ -54,6 +65,42 @@ class Database:
     def rows(self, sql, args=()):
         with self.connect() as c:
             return c.execute(sql, args).fetchall()
+
+    def backup_online(self,dest_path):
+        from tempfile import NamedTemporaryFile
+        import os
+        dest = safe_data_path(self.path.parent,dest_path)
+        if dest == self.path.resolve():
+            raise ValueError("备份目标必须与运行库不同")
+        dest.parent.mkdir(exist_ok=True)
+        with NamedTemporaryFile(dir=dest.parent,delete=False) as out:
+            temp = Path(out.name)
+        try:
+            with self.connect() as c:
+                c.commit()
+                c.execute("VACUUM INTO ?",(str(temp),))
+            os.replace(temp,dest)
+        finally:
+            temp.unlink(missing_ok=True)
+        for old in sorted(dest.parent.glob("assistant-????-??-??.db"),reverse=True)[7:]:
+            old.unlink(missing_ok=True)
+
+    def daily_maintenance(self,dt,force=False):
+        root = self.path.parent
+        dest = safe_data_path(root,f"backups/assistant-{dt.date()}.db")
+        if dest.exists() and not force:
+            return
+        self.backup_online(dest)
+        with self.connect(True) as c:
+            keep = {r[0] for r in c.execute("""SELECT json_extract(a.value,'$.rel_path')
+                FROM messages m JOIN tasks t ON m.task_id=t.id,json_each(m.attachments_json) a
+                WHERE t.status NOT IN ('done','cancelled','failed')
+                UNION SELECT json_extract(structured_spec,'$.template_path') FROM task_revisions""")}
+            for item in (root/"inbox").rglob("*"):
+                if item.is_symlink() or not item.is_file() or item.relative_to(root).as_posix() in keep:
+                    continue
+                if item.stat().st_mtime < dt.timestamp()-90*86400 and item.resolve().is_relative_to(root/"inbox"):
+                    item.unlink(missing_ok=True)
 
     def changed(self):
         if self.on_change:
@@ -105,8 +152,11 @@ class Database:
 
     def search_tasks(self, chat_key, text):
         phrase = '"' + text.replace('"', '""') + '"'
-        hits = self.rows(SQL["search_tasks"], (phrase,chat_key))
-        return hits if hits or not text.strip() else self.rows(SQL["search_by_substring"], (chat_key,text,text))
+        hits = [] if len(text.strip()) < 3 else self.rows(SQL["search_tasks"], (phrase,chat_key))
+        if hits or not text.strip():
+            return hits
+        pattern = "%" + text.replace("\\","\\\\").replace("%","\\%").replace("_","\\_") + "%"
+        return self.rows(SQL["search_by_substring"], (chat_key,pattern,pattern))
 
     def add_revision(self, task_id, token, instruction, spec, artifacts, model, now=None):
         with self.connect(True) as c:
@@ -119,11 +169,11 @@ class Database:
         return row[0]
 
     def create_todo(self, chat_key, title, due_at, *, all_day=False, raw_time_expr="", task_id=None,
-                    priority="normal", confidence=1.0, now=None):
+                    priority="normal", confidence=1.0, now=None, rrule=""):
         t = stamp(now)
         with self.connect(True) as c:
             i = c.execute(SQL["create_todo"], (chat_key,title,due_at,due_at if all_day else due_at-900,all_day,raw_time_expr,
-                 task_id,priority,confidence,t,t)).lastrowid
+                 task_id,priority,confidence,t,t,rrule)).lastrowid
         self.changed()
         return i
 
@@ -136,6 +186,14 @@ class Database:
         with self.connect(True) as c:
             updates = "status=?,seq=seq+1,notified_stage=0,updated_at=?,completed_at=?"
             args = [status,now,now if status == "done" else None]
+            prior = c.execute("SELECT * FROM todos WHERE chat_key=? AND id=?", (chat_key,i)).fetchone()
+            if prior and prior["rrule"] and status == "done":
+                following = next_occurrence(prior,local_dt or datetime.fromtimestamp(now).astimezone())
+                updates += ",due_at=?,remind_at=?"
+                args = ["open",now,None,following,following-(0 if prior["all_day"] else 900)]
+            if parsed and parsed.rrule:
+                updates += ",rrule=?"
+                args.append(parsed.rrule)
             if parsed:
                 updates += ",due_at=?,remind_at=?,all_day=?,raw_time_expr=?,confidence=?"
                 args.extend([int(parsed.due.timestamp()),parsed.remind_at,parsed.all_day,expr,parsed.confidence])

@@ -35,6 +35,8 @@ class DueTime:
     all_day: bool = False
     confidence: float = 0
 
+    rrule: str = ""
+
     @property
     def remind_at(self):
         if self.due:
@@ -89,13 +91,37 @@ def _rule(s, base):
         minute = fractions[suffix] if suffix in fractions else number((suffix or minutes or "0").rstrip("分"))
         return DueTime(day.replace(hour=h, minute=minute), False, 1)
 
+def recurring(s, base):
+    from dateutil.rrule import rrulestr
+    days = r"[一二三四五六日天]"
+    pattern = rf"每天|每日|每个工作日|工作日|每(两周周|周)({days}(?:[、,，和](?:周)?{days})*)|每月(月底|最后一天|{NUM}[日号])"
+    if not (m := re.match(pattern, s)):
+        return
+    if m[3]:
+        n = -1 if m[3] in ("月底","最后一天") else number(m[3][:-1])
+        if n != -1 and not 1 <= n <= 31:
+            raise ValueError("月份日期无效")
+        rule = f"FREQ=MONTHLY;BYMONTHDAY={n}"
+    elif m[2]:
+        codes = "MO TU WE TH FR SA SU".split()
+        weekdays = [codes[WEEK.index(d.replace("天","日"))] for d in re.findall(days,m[2])]
+        rule = "FREQ=WEEKLY;" + ("INTERVAL=2;" if m[1]=="两周周" else "") + "BYDAY="+",".join(weekdays)
+    elif "工作日" in m[0]:
+        rule = "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"
+    else:
+        rule = "FREQ=DAILY"
+    clock = re.match(rf"(早上|上午|下午|晚上|中午|凌晨)?{NUM}(?:[:：]\d{{2}}|[点时](?:半|一刻|三刻|{NUM}分?)?)",s[m.end():])
+    anchor = _rule(clock[0],base).due if clock else base.replace(hour=0, minute=0, second=0, microsecond=0)
+    first = rrulestr(rule.replace(";INTERVAL=2",""),dtstart=anchor).after(base)
+    return DueTime(first,not clock,1,rule)
+
 def parse_time(expr, base_dt, tz_name, *, fallback=True):
     base = local(base_dt, tz_name)
     s = re.sub(r"\s+", "", expr)
     if not s or re.fullmatch(r"[+-]?\d*\.\d+",s) or s in ("抽空","过几天","有空","改天","晚点"):
         return DueTime()
     try:
-        result = _rule(s, base)
+        result = recurring(s, base) or _rule(s, base)
         if result is not None or not fallback:
             return result or DueTime()
         import dateparser
@@ -146,6 +172,9 @@ def try_handle_quick_command(db, cfg, chat_key, text, now_dt):
     row = db.update_todo(chat_key, int(ident), status, int(now.timestamp()), parsed, action, now)
     label = {"open":"已改期","done":"✅ 已完成","cancelled":"已取消"}[status]
     reply = f"{label} [#{ident}] {row['title']}" if row else f"[#{ident}] 没有可操作的待办"
+    if row and row["rrule"] and status=="done":
+        following = datetime.fromtimestamp(row["due_at"],now.tzinfo)
+        reply = f"✅ 已完成本期 [#{ident}] {row['title']}，已自动顺延至下一期 {following:%Y-%m-%d %H:%M}"
     if row and parsed:
         reply += " " + parsed.due.strftime("%Y-%m-%d" if parsed.all_day else "%Y-%m-%d %H:%M")
     return QuickCommandOutcome(handled=True, reply_text=reply, changed=bool(row))

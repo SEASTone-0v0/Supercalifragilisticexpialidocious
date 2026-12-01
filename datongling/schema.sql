@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS task_revisions ( id INTEGER PRIMARY KEY AUTOINCREMENT
     created_at INTEGER NOT NULL, UNIQUE(task_id, version) );
 CREATE TABLE IF NOT EXISTS todos ( id INTEGER PRIMARY KEY AUTOINCREMENT,
     task_id INTEGER REFERENCES tasks(id), chat_key TEXT NOT NULL, uid TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
-    raw_time_expr TEXT NOT NULL DEFAULT '', due_at INTEGER NOT NULL, remind_at INTEGER NOT NULL,
+    rrule TEXT NOT NULL DEFAULT '', raw_time_expr TEXT NOT NULL DEFAULT '', due_at INTEGER NOT NULL, remind_at INTEGER NOT NULL,
     all_day INTEGER NOT NULL DEFAULT 0, priority TEXT NOT NULL DEFAULT 'normal', confidence REAL NOT NULL DEFAULT 1.0,
     status TEXT NOT NULL DEFAULT 'open', seq INTEGER NOT NULL DEFAULT 0, notified_stage INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, completed_at INTEGER );
@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS llm_usage ( call_id TEXT PRIMARY KEY,
     reserved_tokens INTEGER NOT NULL DEFAULT 0, actual_tokens INTEGER, status TEXT NOT NULL, latency_ms INTEGER,
     created_at INTEGER NOT NULL );
 CREATE INDEX IF NOT EXISTS idx_llm_daily ON llm_usage(date_local, provider, status);
-CREATE VIRTUAL TABLE IF NOT EXISTS tasks_fts USING fts5( title, summary_capsule, content='tasks', content_rowid='id' );
+CREATE VIRTUAL TABLE IF NOT EXISTS tasks_fts USING fts5( title, summary_capsule, content='tasks', content_rowid='id', tokenize='trigram' );
 CREATE TRIGGER IF NOT EXISTS tasks_ai AFTER INSERT ON tasks BEGIN
  INSERT INTO tasks_fts(rowid,title,summary_capsule) VALUES(new.id,new.title,new.summary_capsule);
 END;
