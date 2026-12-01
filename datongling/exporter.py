@@ -65,6 +65,7 @@ def calendar_bytes(todos, zone):
             alarm.add("trigger", timedelta(minutes=-15), parameters={"RELATED":"START" if repeating else "END"})
             item.add_component(alarm)
         cal.add_component(item)
+    cal.add_missing_timezones()
     return cal.to_ical()
 
 def markdown(value):

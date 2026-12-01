@@ -23,18 +23,21 @@ def safe_data_path(data_dir, target):
 
 def preview_signature(root,path,expiry):
     import hmac
-    from tempfile import NamedTemporaryFile
+    import time
     key = safe_data_path(root,"preview.key")
-    if not key.exists():
-        with NamedTemporaryFile(dir=root,delete=False) as tmp:
-            tmp.write(os.urandom(32))
-        try:
-            os.link(tmp.name,key)
-        except FileExistsError:
-            pass
-        finally:
-            os.unlink(tmp.name)
-    secret = key.read_bytes()
+    try:
+        fd = os.open(key,os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os,"O_BINARY",0),0o600)
+    except FileExistsError:
+        # A competing creator may still be writing the first 32 bytes.
+        for attempt in range(51):
+            secret = key.read_bytes()
+            if secret or attempt==50:
+                break
+            time.sleep(.01)
+    else:
+        with os.fdopen(fd,"wb") as out:
+            secret = os.urandom(32)
+            out.write(secret)
     if len(secret)!=32:
         raise ValueError("预览密钥长度无效")
     return hmac.digest(secret,f"{expiry}\n{path}".encode(),"sha256").hex()

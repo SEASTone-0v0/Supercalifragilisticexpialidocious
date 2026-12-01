@@ -181,8 +181,11 @@ def create_app(inbox):
         if not path.is_relative_to(root/"artifacts") or not path.is_file():
             raise web.HTTPNotFound()
         inline = req.match_info.route.name=="preview" and path.suffix.lower() in (".pdf",".html")
+        csp = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
+        if inline and path.suffix.lower()==".pdf":
+            csp = "default-src 'none'; object-src 'self'; frame-ancestors 'self'"
         return web.FileResponse(path,headers={"Content-Disposition":"inline" if inline else "attachment",
-            "X-Content-Type-Options":"nosniff","Content-Security-Policy":"sandbox; default-src 'none'; style-src 'unsafe-inline'",
+            "X-Content-Type-Options":"nosniff","Content-Security-Policy":csp,
             "Cache-Control":"private, no-store","Referrer-Policy":"no-referrer"})
     @routes.get("/calendar.ics")
     async def ics(req):

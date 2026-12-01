@@ -59,7 +59,7 @@ def agent_args(cli, model, prompt, images):
     if cli == "codex":
         attachments = [arg for path in images for arg in ("-i", str(path))]
         return ["exec", "--ephemeral", "--skip-git-repo-check", "-s", "read-only",
-                "--ignore-user-config", "-o", "answer.txt", *model_args, *attachments, "-"]
+                "--ignore-user-config", "-o", "answer.txt", *model_args, *attachments, "--", "-"]
     if cli == "agy":
         return ["--sandbox", "--disable-slash-commands", "--output-format", "json", *model_args, "-p", prompt]
     if cli == "claude":
@@ -98,14 +98,17 @@ async def run_hidden(executable, args, folder, env, stdin, timeout):
                 os.killpg(proc.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-        await io
+        try:
+            await asyncio.wait_for(io, timeout=5)
+        except TimeoutError:
+            pass
         raise
     if proc.returncode:
         raise OSError(f"Agent 退出码 {proc.returncode}")
     return stdout, stderr
 
 async def run_agent(cli, executable, model, prompt, images, timeout):
-    with TemporaryDirectory(prefix="datongling-agent-") as directory:
+    with TemporaryDirectory(prefix="datongling-agent-", ignore_cleanup_errors=True) as directory:
         folder = Path(directory)
         files = []
         for i, image in enumerate(images):
@@ -115,8 +118,8 @@ async def run_agent(cli, executable, model, prompt, images, timeout):
             path = folder / f"image-{i}.png"
             path.write_bytes(base64.b64decode(data, validate=True))
             files.append(path)
-        # agy requires a prompt argument. Keep large inputs and shell shim arguments off the command line.
-        if cli == "agy" and (len(prompt.encode("utf8")) > 16000 or Path(executable).suffix.lower() in (".cmd", ".bat")):
+        # agy requires a prompt argument, so pass only a local filename.
+        if cli == "agy":
             (folder/"request.txt").write_text(prompt, encoding="utf8")
             prompt = "Read request.txt and return the requested JSON only."
         args = agent_args(cli, model, prompt, files)
@@ -135,8 +138,30 @@ async def run_agent(cli, executable, model, prompt, images, timeout):
         session = body.get("conversation_id" if cli == "agy" else "session_id", "")
         if cli in ("agy", "gemini") and re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", session or ""):
             cleanup = ["conversations", "clean", "--yes"] if cli == "agy" else ["--delete-session"]
-            await run_hidden(executable, [*cleanup, session], folder, env, b"", 10)
+            try:
+                await run_hidden(executable, [*cleanup, session], folder, env, b"", 5)
+            except Exception:
+                pass
         return agent_text(cli, text), body.get("model") or model, (body.get("usage") or {}).get("total_tokens")
+
+async def checked_template(router,role,response,spec,prompt,images,validate):
+    from .config import wrap_untrusted
+    from .schemas import DeliverableSpec
+    from .templates import TemplateBoundsError
+    try:
+        await asyncio.to_thread(validate,spec.blueprint)
+        return spec,response
+    except TemplateBoundsError as exc:
+        feedback = wrap_untrusted("模板校验",str(exc)+"\n"+spec.model_dump_json())
+    reply = await router.call(role,prompt+"\n依据模板校验修正坐标，保留原模板，返回完整蓝图。"+feedback,DeliverableSpec,images)
+    fixed = reply.value.blueprint
+    if fixed.kind!=spec.blueprint.kind or fixed.template_path!=spec.blueprint.template_path:
+        raise InvalidStructure("模板修复未保留原模板。")
+    try:
+        await asyncio.to_thread(validate,fixed)
+    except TemplateBoundsError as exc:
+        raise InvalidStructure(str(exc)) from exc
+    return reply.value,reply
 
 class Router:
     def __init__(self, db, cfg, transport=None):

@@ -20,7 +20,7 @@ def test_commands(cli, flag):
     if cli == "codex":
         assert "read-only" in cmd and cmd[-1] == "-"
         images = llm.agent_args(cli, "default", "hello", [Path("a.png"), Path("b.png")])
-        assert images[-5:] == ["-i", "a.png", "-i", "b.png", "-"]
+        assert images[-6:] == ["-i", "a.png", "-i", "b.png", "--", "-"]
 
 
 @pytest.mark.parametrize("cli,body", [
@@ -85,3 +85,17 @@ async def test_loopback_without_api_key(tmp_path):
         return httpx.Response(200, json={"choices":[{"message":{"content":'{"intent":"doc","title":"local"}'}}]})
     router = llm.Router(Database(tmp_path/"local.db"), cfg, httpx.MockTransport(answer))
     assert (await router.call("doc_writer", "test", ExtractionResult)).provider == "ollama"
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cli,session_key", [("agy","conversation_id"),("gemini","session_id")])
+async def test_session_cleanup_failure(monkeypatch,cli,session_key):
+    async def run(executable,args,folder,env,stdin,timeout):
+        if "--yes" in args or "--delete-session" in args:
+            raise OSError("cleanup failed")
+        assert "private body" not in args
+        if cli=="agy":
+            assert (folder/"request.txt").read_text("utf8")=="private body"
+        data = {session_key:"a0000000-0000-0000-0000-000000000001","response":"{}"}
+        return json.dumps(data).encode(),b""
+    monkeypatch.setattr(llm,"run_hidden",run)
+    assert (await llm.run_agent(cli,"agent.exe","model","private body",[],15))[0]=="{}"

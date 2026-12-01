@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from .db import SQL
 from .config import safe_data_path, wrap_untrusted
 from .exporter import refresh_views
-from .ingest import extract_attachment, fetch_article, file_hash
+from .ingest import IMAGE_LIMIT, IMAGE_NOTICE, extract_attachment, fetch_article, file_hash
 from .llm import Budget, BudgetExceeded, InvalidStructure, Router, compact, text_tokens
 from .schemas import AttachmentRef, Contract, DeliverableSpec, ExtractionResult, TodoDraft
 from .timeparse import build_14d_anchor_table, reconcile_due_time
@@ -135,11 +135,14 @@ class Engine:
         for m in messages:
             for item in json.loads(m["attachments_json"]):
                 try:
-                    part, pics = await asyncio.to_thread(extract_attachment,self.cfg["data_dir"],AttachmentRef(**item))
+                    remaining = IMAGE_LIMIT-len(images)
+                    part, pics = await asyncio.to_thread(extract_attachment,self.cfg["data_dir"],AttachmentRef(**item),remaining)
                 except Exception as exc:
                     part, pics = wrap_untrusted(item.get("name","附件"),f"【附件未读取: {type(exc).__name__}】"), []
                 materials.append(part)
-                images.extend(pics)
+                if len(pics)>remaining:
+                    materials.append(IMAGE_NOTICE)
+                images.extend(pics[:remaining])
         for link in dict.fromkeys(re.findall(r"https?://[^\s<>\"，。]+",text)):
             try:
                 materials.append(await fetch_article(link))
@@ -151,7 +154,9 @@ class Engine:
         prefs_path = safe_data_path(self.cfg["data_dir"],"偏好.md")
         if prefs_path.exists():
             prefs = "\n".join(line for line in prefs_path.read_text("utf8").splitlines() if line.strip() and not line.lstrip().startswith("#"))
-            prefs = prefs.encode("utf8")[:600].decode("utf8","ignore")
+            prefs = prefs[:1800]
+            while (excess := text_tokens(prefs)-600)>0:
+                prefs = prefs[:-excess]
             if prefs:
                 prompt += "\n常驻偏好："+prefs
         if not parent:
@@ -165,11 +170,10 @@ class Engine:
             extra = "\n上版资料：\n"+history(db,parent)
         heavy = bool(re.search(r"!gpt|用\s*gpt",text,re.I))
         role = "heavy_ace" if heavy else "multimodal_long" if images or len(prompt)>50_000 else "fast_extract"
+        prompt += "\n用户要求套用原模板时，返回 template_xlsx 或 template_docx，template_path 取模板附件或上版路径，依据模板结构填写，保留原公式。"
         extraction = prompt+("\n已锁定父任务，仅抽取本次修改要求。" if parent and parent["status"]=="done" else extra)
         extraction += "\n材料齐全时，文档和提醒可一起返回：intent=doc，填写 deliverable 和 todos，每项提醒只写一次。raw_time_expr 照录完整周期和时刻，例如每周一、三下午4点。"
         try:
-            if any(item.get("name","").lower().endswith((".xlsx",".docx")) for m in messages for item in json.loads(m["attachments_json"])):
-                extraction += "\n用户要求套用原模板时，返回 template_xlsx 或 template_docx，template_path 取附件相对路径。原表公式留空不改。"
             response = await self.router.call(role,extraction,ExtractionResult,images)
         except InvalidStructure:
             if heavy or not re.search("跨表|跨多|多表|交叉核对",text):
@@ -182,6 +186,17 @@ class Engine:
                 raise Clarify("请提供要修改的任务编号。")
             parent = db.one("SELECT * FROM tasks WHERE chat_key=? AND id=?", (chat,result.inherit_task_id))
             extra = "\n上版资料：\n"+history(db,parent)
+        prior = db.one("SELECT structured_spec FROM task_revisions WHERE task_id=? AND version=?",
+                       (parent["id"],parent["latest_ver"])) if parent else None
+        previous = json.loads(prior[0]) if prior else {}
+        if path := previous.get("template_path"):
+            if all(a["rel_path"]!=path for m in messages for a in json.loads(m["attachments_json"])):
+                root = self.cfg["data_dir"]
+                source = safe_data_path(root,path)
+                if not source.is_relative_to(root/"inbox") or source.suffix.lower() not in (".docx",".xlsx"):
+                    raise Clarify("请重新附上原模板。")
+                summary,_ = await asyncio.to_thread(extract_attachment,root,AttachmentRef(name=source.name,rel_path=path))
+                prompt += "\n"+summary
         if result.needs_multi_step or result.intent == "multi_step":
             try:
                 async with asyncio.timeout(180):
@@ -198,10 +213,14 @@ class Engine:
         if parent and result.deliverable and (ir := result.deliverable.blueprint).kind == "sheet" and "xlsx" not in ir.formats:
             ir.formats.insert(0,"xlsx")
         if result.deliverable and result.deliverable.blueprint.kind.startswith("template_"):
-            from .templates import validate_source
-            prior = db.one("SELECT structured_spec FROM task_revisions WHERE task_id=? AND version=?",
-                           (parent["id"],parent["latest_ver"])) if parent else None
-            validate_source(result.deliverable.blueprint,messages,json.loads(prior[0]) if prior else {})
+            from .llm import checked_template
+            from .templates import validate_source, validate_bounds
+            def validate(ir):
+                validate_source(ir,messages,previous)
+                validate_bounds(self.cfg["data_dir"],ir)
+            result.deliverable,response = await checked_template(self.router,"heavy_ace" if heavy else "doc_writer",
+                response,result.deliverable,prompt+extra,images,validate)
+            note = response.note or note
         await asyncio.to_thread(self._commit,task,parent,result,text,response.model,note,base)
 
     async def _loop(self, chat, prompt, context, result, heavy, images):

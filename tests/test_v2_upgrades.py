@@ -69,9 +69,13 @@ def test_screenshot(tmp_path,height):
 def test_recurrence(app,expr,rule,first):
     db,cfg = app
     due = parse_time(expr,BASE,"Asia/Shanghai")
+    if not due.all_day:
+        rule += f";BYHOUR={due.due.hour};BYMINUTE={due.due.minute};BYSECOND=0"
     assert due.rrule==rule and due.due.strftime("%m-%d %H:%M")==first
     i = db.create_todo("me",expr,int(due.due.timestamp()),rrule=rule,all_day=due.all_day)
     refresh_views(db,cfg,BASE)
+    if not due.all_day:
+        assert b"BEGIN:VTIMEZONE" in (cfg["data_dir"]/"calendar.ics").read_bytes()
     event, = Calendar.from_ical((cfg["data_dir"]/"calendar.ics").read_bytes()).walk("VEVENT")
     assert event["rrule"].to_ical().decode().split(";")[0]==rule.split(";")[0]
     reply = try_handle_quick_command(db,cfg,"me",f"#{i} ok",BASE)
@@ -164,6 +168,7 @@ async def test_template_versions_preferences_search(app):
         elif contract is ExtractionResult:
             result = ExtractionResult(intent="followup",title="采购合同",inherit_task_id=1)
         else:
+            assert "template_docx" in prompt and "乙方电话" in prompt
             result = DeliverableSpec(blueprint={**specs[0],"replacements":{},"formats":["pdf"],
                     "table_cells":[dict(table=0,row=0,col=1,value="456")]})
         return SimpleNamespace(value=result,note="",model="fixture")
@@ -259,7 +264,7 @@ async def test_engine_indexes_fields_and_recurring_todo(app):
     for term in ("报销","预算","通补助","交周报"):
         assert [r["id"] for r in db.search_tasks("web:local",term)]==[task]
         assert not db.search_tasks("other",term)
-    assert db.one("SELECT rrule FROM todos")[0]=="FREQ=WEEKLY;BYDAY=FR"
+    assert db.one("SELECT rrule FROM todos")[0]=="FREQ=WEEKLY;BYDAY=FR;BYHOUR=16;BYMINUTE=0;BYSECOND=0"
 
 def test_migrate_old_index(app):
     db,_ = app
@@ -305,9 +310,10 @@ def test_zip_member_limits(app):
     assert "hidden" not in text and "oversize" not in text
     assert "record-29" in text and "record-30" not in text
 
-def test_evening_maintenance(app):
+@pytest.mark.parametrize("hour",[9,21])
+def test_daily_maintenance(app,hour):
     db,cfg = app
-    evening = BASE.replace(hour=21,minute=30)
+    evening = BASE.replace(hour=hour,minute=30)
     scheduler = Scheduler(db,cfg,{},evening.timestamp)
     scheduler.tick()
     path = cfg["data_dir"]/f"backups/assistant-{BASE.date()}.db"
@@ -344,4 +350,120 @@ async def test_board_completion_and_pdf_preview(app):
         assert (await client.post(api,json={"action":"ok","seq":0})).status==409
         assert db.get_todo("me",i)["seq"]==1
         response = await client.get(link.removeprefix(cfg["web"]["public_base_url"]))
+        assert response.headers["Content-Security-Policy"]=="default-src 'none'; object-src 'self'; frame-ancestors 'self'"
         assert response.headers["Content-Disposition"]=="inline" and (await response.read()).startswith(b"%PDF-")
+
+def test_recurring_snooze_and_midnight(app):
+    db,cfg = app
+    zone = cfg["app"]["timezone"]
+    due = parse_time("每天12点", BASE-timedelta(hours=1),zone)
+    ident = db.create_todo("me","午餐",int(due.due.timestamp()),rrule=due.rrule)
+    for action in ["+2h","ok"]:
+        try_handle_quick_command(db,cfg,"me",f"#{ident} {action}",BASE)
+    assert db.get_todo("me",ident)["due_at"]==(BASE+timedelta(days=1)).timestamp()
+    today = parse_time("每日签到",BASE,zone)
+    assert today.due==BASE.replace(hour=0)
+    ident = db.create_todo("me","签到",int(today.due.timestamp()),rrule=today.rrule,all_day=True)
+    Scheduler(db,cfg,{},(BASE+timedelta(days=1)).timestamp).tick()
+    assert db.get_todo("me",ident)["due_at"]==(today.due+timedelta(days=1)).timestamp()
+    assert parse_time("每月31号",BASE.replace(month=2),zone).due.day==28
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalid_again",[True,False])
+async def test_template_repair(app,invalid_again):
+    db,cfg = app
+    root = cfg["data_dir"]
+    ref = attachment("模板.xlsx")
+    book = Workbook()
+    book.active.title="明细"
+    book.save(root/ref.rel_path)
+    inbox = Inbox(db,cfg)
+    task = await inbox.submit(InboundEnvelope(channel="web",chat_key="me",sender_id="me",msg_id="1",
+        raw_text="按模板填表",created_at=int(BASE.timestamp()),attachments=[ref]))
+    inbox._flush(("web","me"),inbox.groups["web","me"])
+    stored = json.loads(db.one("SELECT attachments_json FROM messages")[0])[0]["rel_path"]
+    prompts = []
+    async def call(role,prompt,schema,*args):
+        prompts.append(prompt)
+        if schema is ExtractionResult:
+            result = ExtractionResult(intent="doc",title="填写")
+        else:
+            sheet = "猜错" if invalid_again or len(prompts)==2 else "明细"
+            result = DeliverableSpec(blueprint=dict(kind="template_xlsx",title="填写",template_path=stored,
+                patches=[dict(sheet=sheet,cell="A1",value="完成")]))
+        return SimpleNamespace(value=result,model="fixture",note="")
+    await Engine(db,cfg,SimpleNamespace(call=call),BASE.timestamp).run_once(task)
+    assert "template_xlsx" in prompts[1] and "明细" in prompts[1]
+    assert len(prompts)==3 and "明细" in prompts[2] and "XFD" in prompts[2]
+    if invalid_again:
+        assert "明细" in db.one("SELECT text_body FROM deliveries")[0]
+    else:
+        artifact, = (root/"artifacts").rglob("*.xlsx")
+        assert load_workbook(artifact).active["A1"].value=="完成"
+
+def test_zip_image_limit_preserves_text(app):
+    _,cfg = app
+    root = cfg["data_dir"]
+    image = io.BytesIO()
+    Image.new("RGB",(2,2)).save(image,"PNG")
+    with ZipFile(root/"inbox/pics.zip","w") as archive:
+        for n in range(21):
+            archive.writestr(f"{n}.png",image.getvalue())
+        archive.writestr("tail.txt","last attachment")
+    text,images = extract_attachment(root,attachment("pics.zip"))
+    assert len(images)==20 and "图片过多已截取前 20 张" in text and "last attachment" in text
+
+def test_preview_key_without_hardlinks(app,monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    _,cfg = app
+    def unavailable(*args):
+        raise OSError("no hard links")
+    monkeypatch.setattr(os,"link",unavailable)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        links = list(pool.map(lambda _:signed_path(cfg,"/board",123),range(16)))
+    assert len(set(links))==1
+    assert (cfg["data_dir"]/"preview.key").stat().st_size==32
+
+@pytest.mark.parametrize("kind,patch,hint",[
+    ("xlsx",dict(sheet="Sheet",cell="XFE1",value=1),"XFD"),
+    ("xlsx",dict(sheet="Sheet",cell="A1048577",value=1),"1048576"),
+    *[("docx",dict(table=t,row=r,col=c,value="甲"),"0") for t,r,c in [(1,0,0),(0,1,0),(0,0,1)]]
+])
+def test_patch_bounds(app,kind,patch,hint):
+    from datongling.templates import TemplateBoundsError, validate_bounds
+    _,cfg = app
+    root = cfg["data_dir"]
+    ref = attachment("模板."+kind)
+    if kind=="xlsx":
+        Workbook().save(root/ref.rel_path)
+        fields = {"patches":[patch]}
+    else:
+        doc = Document()
+        doc.add_table(rows=1,cols=1)
+        doc.save(root/ref.rel_path)
+        fields = {"table_cells":[patch]}
+    ir = DeliverableSpec(blueprint=dict(kind="template_"+kind,title="测试",template_path=ref.rel_path,**fields))
+    with pytest.raises(TemplateBoundsError,match=hint):
+        validate_bounds(root,ir.blueprint)
+
+@pytest.mark.asyncio
+async def test_engine_image_and_preference_budgets(app,monkeypatch):
+    db,cfg = app
+    root = cfg["data_dir"]
+    task = db.create_task("me","读取图片","qa",now=BASE.timestamp())
+    refs = [attachment(f"{i}.pdf").model_dump() for i in range(2)]
+    db.one("INSERT INTO messages(channel,chat_key,sender_id,msg_id,created_at,attachments_json,task_id) VALUES('web','me','u','1',?,?,?)",
+           (BASE.timestamp(),json.dumps(refs),task),write=True)
+    (root/"偏好.md").write_text("中"*300+"A"*2000,"utf8")
+    def extract(root,ref,limit):
+        return ref.name, [ref.name]*15
+    monkeypatch.setattr("datongling.engine.extract_attachment",extract)
+    calls = []
+    async def call(role,prompt,schema,images):
+        calls.append((prompt,images))
+        return SimpleNamespace(value=ExtractionResult(intent="qa",title="完成"),note="",model="fixture")
+    await Engine(db,cfg,SimpleNamespace(call=call),BASE.timestamp).run_once(task)
+    (prompt,images), = calls
+    assert images==["0.pdf"]*15+["1.pdf"]*5
+    assert "图片过多已截取前 20 张" in prompt
+    assert "中"*300+"A"*1200 in prompt and "A"*1204 not in prompt

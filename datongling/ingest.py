@@ -134,17 +134,24 @@ async def expand_forward(nodes, get_forward_msg):
 def picture(data):
     return "data:image/png;base64," + base64.b64encode(data).decode()
 
-def extract_attachment(root, ref):
+IMAGE_LIMIT = 20
+IMAGE_NOTICE = "图片过多已截取前 20 张"
+
+def extract_attachment(root, ref, image_limit=IMAGE_LIMIT):
     path = safe_data_path(root, ref.rel_path)
     texts, images, ext = [], [], path.suffix.lower()
     if ext == ".zip":
-        return extract_zip(path,ref.name)
+        return extract_zip(path,ref.name,image_limit)
     if ext == ".pdf":
         import pymupdf
         with pymupdf.open(path) as pdf:
             for page in pdf:
                 texts.append(text := page.get_text())
                 if len(images) < 15 and len("".join(text.split())) < 30 and (page.get_image_info() or page.get_drawings()):
+                    if len(images)>=image_limit:
+                        if IMAGE_NOTICE not in texts:
+                            texts.append(IMAGE_NOTICE)
+                        continue
                     images.append(picture(page.get_pixmap(dpi=150).tobytes("png")))
     elif ext == ".docx":
         from docx import Document
@@ -182,6 +189,8 @@ def extract_attachment(root, ref):
             book.close()
     elif ext in (".png", ".jpeg", ".jpg", ".webp", ".bmp", ".gif"):
         from PIL import Image
+        if not image_limit:
+            return wrap_untrusted(ref.name,IMAGE_NOTICE), []
         with Image.open(path) as im:
             if im.height > 2048 and im.height > 2.5*im.width:
                 width = min(im.width,1600)
@@ -193,6 +202,9 @@ def extract_attachment(root, ref):
                 im.thumbnail((2048,2048))
                 slices = [im]
             for part in slices:
+                if len(images)>=image_limit:
+                    texts.append(IMAGE_NOTICE)
+                    break
                 with io.BytesIO() as buf:
                     part.convert("RGB").save(buf,format="PNG")
                     images.append(picture(buf.getvalue()))
@@ -213,7 +225,7 @@ def extract_attachment(root, ref):
         texts.append("【无法解析此附件格式，请提供文本或现代 Office 文件】")
     return wrap_untrusted(ref.name, "\n".join(texts)), images
 
-def extract_zip(path,name):
+def extract_zip(path,name,image_limit):
     limit, used, count = 50*1024**2, 0, 0
     texts, images = [], []
     with ZipFile(path) as archive, TemporaryDirectory() as folder:
@@ -241,7 +253,7 @@ def extract_zip(path,name):
                     if expanded > limit-used:
                         continue
                     used += expanded
-                part,pics = extract_attachment(folder,AttachmentRef(name=label,rel_path=target.name))
+                part,pics = extract_attachment(folder,AttachmentRef(name=label,rel_path=target.name),image_limit-len(images))
                 texts.append(part)
                 images.extend(pics)
             except Exception as exc:

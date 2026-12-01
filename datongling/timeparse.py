@@ -101,7 +101,7 @@ def recurring(s, base):
         n = -1 if m[3] in ("月底","最后一天") else number(m[3][:-1])
         if n != -1 and not 1 <= n <= 31:
             raise ValueError("月份日期无效")
-        rule = f"FREQ=MONTHLY;BYMONTHDAY={n}"
+        rule = f"FREQ=MONTHLY;BYMONTHDAY={-1 if n == 31 else n}"
     elif m[2]:
         codes = "MO TU WE TH FR SA SU".split()
         weekdays = [codes[WEEK.index(d.replace("天","日"))] for d in re.findall(days,m[2])]
@@ -112,7 +112,9 @@ def recurring(s, base):
         rule = "FREQ=DAILY"
     clock = re.match(rf"(早上|上午|下午|晚上|中午|凌晨)?{NUM}(?:[:：]\d{{2}}|[点时](?:半|一刻|三刻|{NUM}分?)?)",s[m.end():])
     anchor = _rule(clock[0],base).due if clock else base.replace(hour=0, minute=0, second=0, microsecond=0)
-    first = rrulestr(rule.replace(";INTERVAL=2",""),dtstart=anchor).after(base)
+    if clock:
+        rule += f";BYHOUR={anchor.hour};BYMINUTE={anchor.minute};BYSECOND=0"
+    first = rrulestr(rule.replace(";INTERVAL=2",""),dtstart=anchor).after(base if clock else anchor, inc=not clock)
     return DueTime(first,not clock,1,rule)
 
 def parse_time(expr, base_dt, tz_name, *, fallback=True):

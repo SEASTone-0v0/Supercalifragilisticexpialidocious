@@ -16,7 +16,9 @@ def stamp(now=None):
 def next_occurrence(row, now):
     from dateutil.rrule import rrulestr
     due = datetime.fromtimestamp(row["due_at"], now.tzinfo)
-    return int(rrulestr(row["rrule"],dtstart=due).after(max(now,due)).timestamp())
+    cutoff = now.replace(hour=0,minute=0,second=0,microsecond=0) if row["all_day"] else now
+    rule = rrulestr(row["rrule"],dtstart=due)
+    return int(rule.after(max(due,cutoff), inc=bool(row["all_day"] and due<cutoff)).timestamp())
 
 class Database:
     @classmethod
@@ -194,6 +196,11 @@ class Database:
             if parsed and parsed.rrule:
                 updates += ",rrule=?"
                 args.append(parsed.rrule)
+            elif parsed and prior and prior["rrule"] and not prior["all_day"] and "BYHOUR=" not in prior["rrule"]:
+                # Anchor legacy timed rules before moving this occurrence.
+                due = datetime.fromtimestamp(prior["due_at"],local_dt.tzinfo if local_dt else None)
+                updates += ",rrule=?"
+                args.append(prior["rrule"]+f";BYHOUR={due.hour};BYMINUTE={due.minute};BYSECOND=0")
             if parsed:
                 updates += ",due_at=?,remind_at=?,all_day=?,raw_time_expr=?,confidence=?"
                 args.extend([int(parsed.due.timestamp()),parsed.remind_at,parsed.all_day,expr,parsed.confidence])

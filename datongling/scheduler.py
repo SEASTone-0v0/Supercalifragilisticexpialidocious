@@ -29,6 +29,7 @@ class Scheduler:
         self.zone = ZoneInfo(cfg["app"]["timezone"])
         self.last_tick = float("-inf")
         self.tick_lock = asyncio.Lock()
+        self.startup_backup_checked = False
 
     def tick(self):
         now = int(self.now())
@@ -68,8 +69,9 @@ class Scheduler:
                        (following,following-(0 if row["all_day"] else 900),now,row["id"]),write=True)
 
         evening = datetime.combine(dt.date(),datetime.strptime(self.cfg["briefing"]["evening"],"%H:%M").time(),self.zone)
-        if 0 <= now-evening.timestamp() < 7200:
+        if not self.startup_backup_checked or 0 <= now-evening.timestamp() < 7200:
             self.db.daily_maintenance(dt)
+            self.startup_backup_checked = True
 
     def digest(self, db, kind, dt):
         midnight = dt.replace(hour=0,minute=0,second=0,microsecond=0)

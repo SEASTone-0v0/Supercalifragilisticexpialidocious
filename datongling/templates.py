@@ -4,6 +4,36 @@ from openpyxl import load_workbook
 from .config import safe_data_path
 from .schemas import DocBlock, DocIR, DocTable, SheetPatch, TablePatch
 
+class TemplateBoundsError(ValueError):
+    pass
+
+def validate_bounds(root,ir):
+    from openpyxl.utils.cell import coordinate_to_tuple
+    source = safe_data_path(root,ir.template_path)
+    if not source.is_relative_to(root/"inbox") or ir.kind!="template_"+source.suffix.lower()[1:]:
+        raise ValueError("无效的模板附件")
+    if ir.kind=="template_xlsx":
+        book = load_workbook(source,read_only=True)
+        try:
+            sheets = [sheet.title for sheet in book.worksheets]
+            for patch in ir.patches:
+                row,col = coordinate_to_tuple(patch.cell.upper())
+                if patch.sheet not in sheets or row>1048576 or col>16384:
+                    raise TemplateBoundsError(f"无效位置 {patch.sheet}!{patch.cell}。合法工作表 {sheets}，范围 A1:XFD1048576。")
+        finally:
+            book.close()
+    elif ir.table_cells:
+        tables = Document(source).tables
+        for patch in ir.table_cells:
+            if patch.table>=len(tables):
+                raise TemplateBoundsError(f"模板有 {len(tables)} 个表格，table 从 0 开始。")
+            rows = tables[patch.table].rows
+            if patch.row>=len(rows):
+                raise TemplateBoundsError(f"table={patch.table} 有 {len(rows)} 行，row 从 0 开始。")
+            width = len(rows[patch.row].cells)
+            if patch.col>=width:
+                raise TemplateBoundsError(f"table={patch.table} row={patch.row} 有 {width} 列，col 从 0 开始。")
+
 def validate_source(ir, messages, previous):
     import json
     allowed = {a["rel_path"] for msg in messages for a in json.loads(msg["attachments_json"])}

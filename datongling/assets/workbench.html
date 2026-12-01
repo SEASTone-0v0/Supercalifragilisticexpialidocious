@@ -18,7 +18,7 @@ article{padding:.5rem 0;border-top:1px solid #e4e8ea;white-space:pre-wrap;overfl
 <div id="drop">拖入多个附件，或 <input type="file" multiple aria-label="选择附件"></div><div id="files"></div><button class="primary">提交任务（Ctrl+Enter）</button></form></section>
 <section hidden id="alerts"><h2>投递待核对</h2><small>请先查看对话是否已收到，再决定补发。</small><div id="issues"></div></section>
 <section><h2>任务与成品</h2><div id="tasks"></div></section><section><h2>本地回执</h2><div id="replies"></div></section></div>
-<div><section><h2><label for="prefs">常驻偏好（偏好.md）</label></h2><textarea id="prefs" rows="5"></textarea><button id="save-prefs" disabled>保存偏好</button></section><section><h2>待办</h2><div id="todos"></div></section><section><h2>模型连接</h2><h3>API 密钥通道</h3><p id="http-status" class="badges"></p><h3>本机 Agent 通道（自动探测）</h3><p id="agent-status" class="badges"></p><form id="keys"><select aria-label="供应商"></select>
+<div><section><h2><label for="prefs">常驻偏好（偏好.md）</label></h2><small>每次最多使用 1800 字符，按约 600 tokens 截断。</small><textarea id="prefs" rows="5"></textarea><button id="save-prefs" disabled>保存偏好</button></section><section><h2>待办</h2><div id="todos"></div></section><section><h2>模型连接</h2><h3>API 密钥通道</h3><p id="http-status" class="badges"></p><h3>本机 Agent 通道（自动探测）</h3><p id="agent-status" class="badges"></p><form id="keys"><select aria-label="供应商"></select>
 <input type="password" autocomplete="new-password" aria-label="API Key" placeholder="输入新的 API Key">
 <button id="save-key">保存</button><button value="test">测试连接</button></form></section></div></main>
 <script>
