@@ -5,7 +5,8 @@ from importlib.metadata import requires, version
 from pathlib import Path
 from uuid import uuid4
 
-from .config import safe_data_path, load_config, acquire_instance_lock
+from .config import safe_data_path, load_config, acquire_instance_lock, CLIS, provider_status, is_loopback_host
+from urllib.parse import urlsplit
 from .db import Database
 
 def serve(inbox):
@@ -185,14 +186,17 @@ def check():
                    and all(cfg["timeouts"][k] > 0 for k in ("request_seconds","transfer_seconds"))
                    and all(cfg["budget"][k] >= 0 for k in ("gpt_daily_max_calls","gpt_daily_max_tokens"))
                    and all(isinstance(cfg[k]["enabled"], bool) for k in ("onebot","wecom"))
-                   and all(re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", p["api_key_env"]) and
-                           p["base_url"].startswith(("https://","http://")) for p in providers.values()),
+                   and cfg["timeouts"].get("cli_seconds", 90) > 0
+                   and all(p["cli"] in CLIS if "cli" in p else
+                           p["base_url"].startswith(("https://","http://")) and
+                           (re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", p.get("api_key_env","")) or
+                            is_loopback_host(urlsplit(p["base_url"]).hostname)) for p in providers.values()),
                    "凭据变量名 / 提醒 / 白名单 / 预算")
             verify(0 < cfg["web"]["port"] <= 65535 and all(chain and all(
                 item.partition("/")[0] in providers and item.partition("/")[2] for item in chain)
                 for chain in (cfg["routes"][k] for k in routes)), "config.toml / .env")
             for name, provider in providers.items():
-                print(name, "已配置" if os.getenv(provider["api_key_env"]) else "未配置")
+                print("本机 Agent" if "cli" in provider else "HTTP", name, provider_status(provider))
         except Exception as exc:
             print("失败", section, type(exc).__name__)
             return 1

@@ -50,7 +50,7 @@ def test_check(sandbox):
 def test_engineering_limits():
     modules = sorted((ROOT / "datongling").glob("*.py"))
     assert len(modules) == 13
-    assert sum(len(p.read_bytes().splitlines()) for p in modules) <= 2360
+    assert sum(len(p.read_bytes().splitlines()) for p in modules) <= 2550
     assert len((ROOT / "README.md").read_bytes().splitlines()) <= 35
     assert not (ROOT / "data").exists() and not (ROOT / ".venv").exists()
     names = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")

@@ -87,7 +87,7 @@ SELECT :id,:day,'openai',:model,:role,:tokens,'reserved',:now FROM (
 ON CONFLICT(call_id) DO NOTHING RETURNING call_id
 
 -- finalize_llm_usage
-UPDATE llm_usage SET actual_tokens=?,status=?,latency_ms=?
+UPDATE llm_usage SET actual_tokens=?,status=?,latency_ms=?,model=coalesce(?,model)
 WHERE call_id=? AND status='reserved' RETURNING call_id
 
 -- start_llm_usage

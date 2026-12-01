@@ -1,19 +1,25 @@
 import asyncio, hmac, os, time
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import httpx
 from aiohttp import web
 from dotenv import set_key
+from pydantic import BaseModel
 
 from .db import SQL
-from .config import ASSETS, safe_data_path, is_loopback_host
+from .config import ASSETS, safe_data_path, is_loopback_host, provider_access, provider_status
+from .llm import Router, http_client
 from .exporter import artifact_links, calendar_bytes
 from .ingest import store_attachment
 from .schemas import InboundEnvelope
 from .timeparse import try_handle_quick_command
+
+class ConnectionProbe(BaseModel):
+    ok: Literal[True]
 
 def create_app(inbox):
     cfg, db = inbox.cfg, inbox.db
@@ -54,7 +60,9 @@ def create_app(inbox):
         return web.json_response(dict(tasks=rows("SELECT id,title,status FROM tasks ORDER BY id DESC"),versions=versions,
             todos=rows("SELECT id,title,status,due_at FROM todos ORDER BY due_at"),
             deliveries=rows(SQL["workbench_deliveries"]),
-            keys={p:"已配置 ••••" if os.getenv(v["api_key_env"]) else "未配置" for p,v in providers.items()}))
+            keys={p:provider_status(v) for p,v in providers.items() if "cli" not in v},
+            agents={p:provider_status(v) for p,v in providers.items() if "cli" in v},
+            editable=[p for p,v in providers.items() if "api_key_env" in v and "cli" not in v]))
     @routes.post("/api/ask")
     async def ask(req):
         fields, files = {}, []
@@ -98,14 +106,29 @@ def create_app(inbox):
     @routes.post("/api/config/keys")
     async def keys(req):
         data = await req.json()
-        name = (provider := providers[data["provider"]])["api_key_env"]
-        value = data.get("key") or os.getenv(name,"")
+        ident = data["provider"]
+        provider = providers[ident]
+        if "cli" in provider:
+            if not data.get("test") or data.get("key") or not provider_access(provider):
+                raise web.HTTPBadRequest(text="请选择已就绪的 Agent 测试")
+            route = next((r for chain in cfg["routes"].values() for r in chain if r.split("/",1)[0] == ident),
+                         ident + "/default")
+            start = time.monotonic()
+            try:
+                reply = await Router(db, {**cfg, "routes":{"probe":[route]}}).call("probe", '返回 {"ok":true}', ConnectionProbe)
+            except RuntimeError:
+                raise web.HTTPBadRequest(text="Agent 测试失败，请核对登录状态和模型名")
+            return web.json_response({"result":f"{ident} · {reply.model} · {time.monotonic()-start:.2f} 秒"})
+        name = provider.get("api_key_env")
+        if not name and (data.get("key") or not data.get("test")):
+            raise ValueError()
+        value = data.get("key") or provider_access(provider)
         if not value or not value.isascii() or any(c.isspace() or not c.isprintable() for c in value):
             raise ValueError()
         if data.get("test"):
             try:
-                async with asyncio.timeout(10), httpx.AsyncClient(timeout=10) as client:
-                    res = await client.get(provider["base_url"].rstrip("/")+"/models",headers={"Authorization":"Bearer "+value})
+                async with asyncio.timeout(10), http_client(provider["base_url"], 10) as client:
+                    res = await client.get(provider["base_url"].rstrip("/")+"/models",headers={} if value == "local" else {"Authorization":"Bearer "+value})
                     res.raise_for_status()
             except (TimeoutError,httpx.HTTPError):
                 raise web.HTTPBadRequest(text="供应商连接或认证失败")

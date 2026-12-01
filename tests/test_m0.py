@@ -64,15 +64,16 @@ def test_configuration():
     assert cfg["whitelist"] == {"qq_users": [], "qq_groups": [], "wecom_users": []}
     chains = {role: [item.split("/", 1)[0] for item in chain]
               for role, chain in cfg["routes"].items()}
+    agents = ["codex", "agy", "claude", "gemini_cli", "opencode"]
     assert chains == {
-        "fast_extract": ["deepseek", "kimi", "gemini"],
-        "multimodal_long": ["gemini", "kimi"],
-        "doc_writer": ["kimi", "deepseek", "gemini"],
-        "heavy_ace": ["gpt", "deepseek", "gemini"],
+        "fast_extract": ["deepseek", "kimi", "gemini"] + agents,
+        "multimodal_long": ["gemini", "kimi", "codex"],
+        "doc_writer": ["kimi", "deepseek", "gemini"] + agents,
+        "heavy_ace": ["gpt", "deepseek", "gemini"] + agents,
     }
     providers = cfg["providers"]
-    assert set(providers) == {"deepseek", "kimi", "gemini", "gpt"}
-    env_keys = {p["api_key_env"] for p in providers.values()}
+    assert set(providers) == {"deepseek", "kimi", "gemini", "gpt", "ollama", *agents}
+    env_keys = {p["api_key_env"] for p in providers.values() if "api_key_env" in p}
     for section in ("web", "onebot", "wecom"):
         env_keys.update(v for k, v in cfg[section].items() if k.endswith("_env"))
     assert dotenv_values(ROOT / ".env.example") == dict.fromkeys(env_keys, "")

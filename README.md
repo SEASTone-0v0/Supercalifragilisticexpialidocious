@@ -1,7 +1,10 @@
 # 大统领 Datongling
 
 1. Windows 双击 `安装.cmd`。安装器用当前账户准备环境、离线体检并启动工作台，安装完成自动打开工作台，以后登录自动运行。预览用 `安装.cmd --dry-run`。首次安装需要联网，未安装 uv 时需要 WinGet。
-2. 在项目的 `.env` 填入已开通的模型 Key，在 `config.toml` 核对模型名。修改后运行下方的停止和启动命令。
+2. API Key 与本机 Agent 双模即用。默认先试已配 Key 的 HTTP 供应商，再调用本机已安装并登录的 Codex、agy、Claude Code、Gemini CLI 或 OpenCode。零 Key 可直接派活，本机识图走 Codex。
+   工作台可查看通道状态、保存 Key 和测试连接。「已就绪」表示发现可执行文件，测试成功才表示登录与模型可用。
+   在 `config.toml` 的 `[routes]` 调整「供应商/模型」，`default` 沿用 CLI 默认模型。`[providers.<名称>]` 可设 `executable_env` 指向存放程序路径的环境变量。`[timeouts].cli_seconds` 默认 90 秒。
+   本地 HTTP 可把 `ollama/已安装模型名` 加入路由，LM Studio 可设 `base_url = "http://127.0.0.1:1234/v1"`。环回端口支持免 Key。已有自定义配置可从 `config.example.toml` 复制所需通道和路由。
 3. 打开 <http://127.0.0.1:18765> 派活或分批拖入文件，按 Ctrl+Enter 发送。PowerShell 也可单次运行：
 
 ```powershell

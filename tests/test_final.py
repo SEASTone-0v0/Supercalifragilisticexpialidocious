@@ -107,8 +107,9 @@ async def test_isolation_and_failed_receipt(app,monkeypatch):
     pool._flush(("qq","a"),pool.groups["qq","a"])
     await Engine(db,cfg,Router(db,cfg,httpx.MockTransport(send))).run_once()
     assert db.one("SELECT status FROM tasks")[0]=="done"
-    for p in cfg["providers"].values():
-        monkeypatch.delenv(p["api_key_env"],raising=False)
+    for provider in cfg["providers"].values():
+        if "api_key_env" in provider:
+            monkeypatch.delenv(provider["api_key_env"], raising=False)
     ident=db.create_task("a","无法处理","qa")
     await Engine(db,cfg).run_once(ident)
     assert db.one("SELECT status FROM tasks WHERE id=?",(ident,))[0]=="failed"

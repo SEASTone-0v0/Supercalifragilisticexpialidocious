@@ -150,6 +150,7 @@ class Engine:
         heavy = bool(re.search(r"!gpt|用\s*gpt",text,re.I))
         role = "heavy_ace" if heavy else "multimodal_long" if images or len(prompt)>50_000 else "fast_extract"
         extraction = prompt+("\n已锁定父任务，仅抽取本次修改要求。" if parent and parent["status"]=="done" else extra)
+        extraction += "\n材料齐全时，文档和提醒可一起返回：intent=doc，填写 deliverable 和 todos，每项提醒只写一次。"
         try:
             response = await self.router.call(role,extraction,ExtractionResult,images)
         except InvalidStructure:
@@ -183,8 +184,9 @@ class Engine:
     async def _loop(self, chat, prompt, context, result, heavy, images):
         feedback, budget, note = "", Budget(), ""
         for step in range(8):
+            staged = compact([[t.title, t.raw_time_expr] for t in result.todos])
             reply = await self.router.call("heavy_ace" if heavy else "doc_writer",
-                prompt+context+"\n选择下一项内部工具，完成时标记 finished。\n"+feedback,Action,images,budget=budget)
+                prompt+context+"\n已暂存待办，更新时沿用原题名："+staged+"\n选择下一项内部工具，完成时标记 finished。\n"+feedback,Action,images,budget=budget)
             a = reply.value
             note = reply.note or note
             if a.tool == "search_history_tasks":

@@ -183,10 +183,10 @@ class Database:
         return bool(self.one(SQL["reserve_gpt_quota"],dict(id=call_id,day=date_local,model=model,role=role,
             tokens=tokens,now=stamp(),calls=max_calls,quota=max_tokens),write=True))
 
-    def finalize_llm_usage(self, call_id, actual_tokens, status="ok", latency_ms=None):
+    def finalize_llm_usage(self, call_id, actual_tokens, status="ok", latency_ms=None, model=None):
         if actual_tokens < 0 or status not in ("ok","failed"):
             raise ValueError("无效用量")
-        return bool(self.one(SQL["finalize_llm_usage"], (actual_tokens,status,latency_ms,call_id), write=True))
+        return bool(self.one(SQL["finalize_llm_usage"], (actual_tokens,status,latency_ms,model,call_id), write=True))
 
     def start_llm_usage(self, call_id, day, provider, model, role, tokens):
         self.one(SQL["start_llm_usage"], (call_id,day,provider,model,role,tokens,stamp()),write=True)

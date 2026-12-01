@@ -28,6 +28,8 @@ from datongling.schemas import AttachmentRef, ExtractionResult, InboundEnvelope,
 @pytest.fixture
 def app(tmp_path):
     cfg = load_config(tmp_path)
+    for name, chain in cfg["routes"].items():
+        cfg["routes"][name] = [r for r in chain if "cli" not in cfg["providers"][r.split("/", 1)[0]]]
     cfg["whitelist"]["qq_users"] = ["1"]
     cfg["render"] = {"font_path": str(FONT)}
     return Database(cfg["data_dir"]/"assistant.db"), cfg
@@ -136,7 +138,8 @@ def completion(value,tokens=125):
 async def test_router_repair_fallback_and_budget(app,monkeypatch):
     db,cfg=app
     for p in cfg["providers"].values():
-        monkeypatch.setenv(p["api_key_env"],"test")
+        if "api_key_env" in p:
+            monkeypatch.setenv(p["api_key_env"],"test")
     cfg["budget"]["gpt_daily_max_calls"]=1
     calls=[]
     def answer(req):
@@ -206,7 +209,8 @@ async def test_cross_day(app,monkeypatch):
     now=[1796083200]
     root=cfg["data_dir"]
     for p in cfg["providers"].values():
-        monkeypatch.setenv(p["api_key_env"],"test")
+        if "api_key_env" in p:
+            monkeypatch.setenv(p["api_key_env"],"test")
     prompts=[]
     def respond(req):
         payload=json.loads(req.content)
@@ -336,7 +340,8 @@ async def test_bounded_tools_expire(app,monkeypatch):
 async def test_parent_resolution(app,monkeypatch,mode):
     db,cfg=app
     for provider in cfg["providers"].values():
-        monkeypatch.setenv(provider["api_key_env"],"test")
+        if "api_key_env" in provider:
+            monkeypatch.setenv(provider["api_key_env"],"test")
     now=[1796083200]
     phase=0
     def respond(req):

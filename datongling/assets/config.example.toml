@@ -11,10 +11,10 @@ gpt_daily_max_tokens = 80000
 
 # 每条路由按顺序尝试，条目格式为「供应商/模型 ID」。按账户权限调整模型 ID。
 [routes]
-fast_extract = ["deepseek/deepseek-chat", "kimi/kimi-k2.5", "gemini/gemini-2.5-flash"]
-multimodal_long = ["gemini/gemini-2.5-flash", "kimi/kimi-k2.5"]
-doc_writer = ["kimi/kimi-k2.5", "deepseek/deepseek-chat", "gemini/gemini-2.5-pro"]
-heavy_ace = ["gpt/gpt-5", "deepseek/deepseek-reasoner", "gemini/gemini-2.5-pro"]
+fast_extract = ["deepseek/deepseek-chat", "kimi/kimi-k2.5", "gemini/gemini-2.5-flash", "codex/default", "agy/gemini-4-carbon-low", "claude/default", "gemini_cli/default", "opencode/default"]
+multimodal_long = ["gemini/gemini-2.5-flash", "kimi/kimi-k2.5", "codex/default"]
+doc_writer = ["kimi/kimi-k2.5", "deepseek/deepseek-chat", "gemini/gemini-2.5-pro", "codex/default", "agy/gemini-4-carbon-low", "claude/default", "gemini_cli/default", "opencode/default"]
+heavy_ace = ["gpt/gpt-5", "deepseek/deepseek-reasoner", "gemini/gemini-2.5-pro", "codex/default", "agy/gemini-4-carbon-low", "claude/default", "gemini_cli/default", "opencode/default"]
 
 [providers.deepseek]
 base_url = "https://api.deepseek.com/v1"
@@ -32,7 +32,27 @@ api_key_env = "GEMINI_API_KEY"
 base_url = "https://api.openai.com/v1"
 api_key_env = "OPENAI_API_KEY"
 
+# 将 ollama/实际模型名 加入所需路由即可启用。LM Studio 默认端口为 1234。
+[providers.ollama]
+base_url = "http://127.0.0.1:11434/v1"
+
+[providers.codex]
+cli = "codex"
+
+[providers.agy]
+cli = "agy"
+
+[providers.claude]
+cli = "claude"
+
+[providers.gemini_cli]
+cli = "gemini"
+
+[providers.opencode]
+cli = "opencode"
+
 [timeouts]
+cli_seconds = 90
 request_seconds = 60
 transfer_seconds = 45
 

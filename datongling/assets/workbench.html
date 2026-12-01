@@ -11,15 +11,16 @@ button{cursor:pointer;padding:.22rem .75rem;margin:.25rem;color:#175554;backgrou
 button.primary{background:#175554;color:white}#drop{border:1px dashed #699896;padding:.7rem;margin:.6rem 0}#alerts{border-left:5px solid #b35a27}
 article{padding:.5rem 0;border-top:1px solid #e4e8ea;white-space:pre-wrap;overflow-wrap:anywhere}a{color:#075d76;margin-right:.5rem}output{display:block;min-height:1.6em}small{color:#576a70}
 @media(max-width:650px){main{display:block}body{padding:.6rem}}
+.badges{display:flex;flex-wrap:wrap;gap:.35rem}.badges span{font-size:.85rem;padding:.15rem .5rem;border-radius:.4rem;background:#eef2f3}.badges .ready{background:#d9eeeb;color:#175554}
 #drop.active{background:#d9eeeb;border:2px solid #246366}</style>
 <header><h1>大统领工作台</h1><output id="notice" role="status"></output></header>
 <main><div><section><h2>派发任务</h2><form id="ask"><textarea aria-label="任务内容" rows="3" placeholder="写下任务，或输入「待办」"></textarea>
 <div id="drop">拖入多个附件，或 <input type="file" multiple aria-label="选择附件"></div><div id="files"></div><button class="primary">提交任务（Ctrl+Enter）</button></form></section>
 <section hidden id="alerts"><h2>投递待核对</h2><small>请先查看对话是否已收到，再决定补发。</small><div id="issues"></div></section>
 <section><h2>任务与成品</h2><div id="tasks"></div></section><section><h2>本地回执</h2><div id="replies"></div></section></div>
-<div><section><h2>待办</h2><div id="todos"></div></section><section><h2>模型密钥</h2><p>快速提取 · 意图与待办<br>多模态长文 · 图片与长材料<br>文档写作 · 成品蓝图<br>深度推理 · 复杂核对</p><form id="keys"><select aria-label="供应商"></select>
+<div><section><h2>待办</h2><div id="todos"></div></section><section><h2>模型连接</h2><h3>API 密钥通道</h3><p id="http-status" class="badges"></p><h3>本机 Agent 通道（自动探测）</h3><p id="agent-status" class="badges"></p><form id="keys"><select aria-label="供应商"></select>
 <input type="password" autocomplete="new-password" aria-label="API Key" placeholder="输入新的 API Key">
-<button>保存</button><button value="test">测试连接</button></form></section></div></main>
+<button id="save-key">保存</button><button value="test">测试连接</button></form></section></div></main>
 <script>
 'use strict';
 const $=q=>document.querySelector(q), token=new URLSearchParams(location.search).get('token');
@@ -43,7 +44,17 @@ async function refresh(){try{const s=await api('/api/state');
  const n=el('article',[d.status==='unknown'?'收件状态未知':'投递失败',d.chat_key,names,new Date(d.updated_at*1000).toLocaleString(),d.text_body].filter(Boolean).join(' · '));
  for(const [action,label] of [['retry','重新补发'],['dismiss','已收到/忽略']])n.append(button(label,()=>act('/api/deliveries/'+encodeURIComponent(d.dedupe_key)+'/'+action,{})));return n});
  list('#replies',s.deliveries.filter(d=>d.status==='sent'),d=>el('article',d.text_body));
- const menu=$('select'),prev=menu.value;menu.replaceChildren(...Object.entries(s.keys).map(([k,v])=>new Option(k+' · '+v,k)));if(prev)menu.value=prev
+ for(const [id,entries] of [['#http-status',s.keys],['#agent-status',s.agents]]){
+   $(id).replaceChildren(...Object.entries(entries).map(([name,status])=>{
+     const badge=el('span',name+' · '+status);if(status.startsWith('已'))badge.className='ready';return badge
+   }))
+ }
+ const menu=$('select'),prev=menu.value,options={...s.keys,...s.agents};
+ menu.replaceChildren(...Object.entries(options).filter(([,status])=>status!=='未检测到').map(([k,v])=>new Option(k+' · '+v,k)));
+ if([...menu.options].some(o=>o.value===prev))menu.value=prev;
+ const input=$('input[type=password]');
+ function fields(){input.disabled=$('#save-key').disabled=!s.editable.includes(menu.value);if(input.disabled)input.value=''}
+ menu.onchange=()=>{input.value='';fields()};fields()
  }catch(e){$('#notice').textContent=e.message}}
 const file=$('input[type=file]'), drop=$('#drop'), selected=[];
 function showFiles(){$('#files').replaceChildren(...selected.map((f,i)=>{const row=el('div',f.name);const remove=button('移除',()=>{selected.splice(i,1);showFiles()});remove.type='button';row.append(remove);return row}))}

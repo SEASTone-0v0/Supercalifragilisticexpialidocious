@@ -1,5 +1,5 @@
 import errno, html, ipaddress, logging, os
-import re, socket, tomllib
+import re, shutil, socket, tomllib
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -26,6 +26,30 @@ def is_loopback_host(host):
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return host == "localhost"
+
+CLIS = ("agy", "codex", "claude", "gemini", "opencode")
+
+def provider_access(provider):
+    if cli := provider.get("cli"):
+        if cli not in CLIS:
+            return None
+        if override := os.getenv(provider.get("executable_env", "")):
+            return shutil.which(override)
+        exe = cli + (".exe" if os.name == "nt" else "")
+        paths = [Path.home()/".local"/"bin"/exe]
+        if cli == "codex":
+            paths.append(Path.home()/".t3"/"codex-current"/"app"/"resources"/exe)
+        return shutil.which(cli) or next((str(p) for p in paths if p.is_file() and os.access(p, os.X_OK)), None)
+    key = os.getenv(provider.get("api_key_env", ""))
+    return key or ("local" if is_loopback_host(urlsplit(provider["base_url"]).hostname) else None)
+
+def provider_status(provider):
+    ready = provider_access(provider)
+    if "cli" in provider:
+        return "已就绪" if ready else "未检测到"
+    if ready == "local":
+        return "本地端口"
+    return "已配置 ••••" if ready else "未配置"
 
 def is_sender_allowed(cfg, channel, sender_id):
     if channel in ("cli", "web"):
