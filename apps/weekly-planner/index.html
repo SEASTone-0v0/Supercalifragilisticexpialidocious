@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>周计划 · 低保真原型</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <h1>周计划（低保真原型）</h1>
+  <p class="badge">低保真原型 · 合成示例 · 完全隔离</p>
+</header>
+<div id="storage-notice" class="storage-notice" role="status"></div>
+
+<div class="toolbar">
+  <button type="button" id="export-json">导出 JSON</button>
+  <button type="button" id="export-ics">导出 ICS</button>
+  <button type="button" id="write-external">模拟写入外部日历</button>
+  <button type="button" id="reset-sample" class="danger">重置合成示例</button>
+</div>
+
+<main class="layout">
+  <aside class="panel panel-goals" aria-label="周目标与任务">
+    <section>
+      <h2>周目标</h2>
+      <div class="stack-form">
+        <input type="text" id="goal-title" placeholder="新增周目标标题" maxlength="120">
+        <button type="button" id="goal-add">添加目标</button>
+      </div>
+      <ul id="goal-list" class="item-list"></ul>
+    </section>
+    <section>
+      <h2>任务</h2>
+      <div class="stack-form">
+        <input type="text" id="task-title" placeholder="任务标题" maxlength="80">
+        <div class="form-row">
+          <label>预估小时 <input type="number" id="task-hours" min="0.5" max="8" step="0.5" value="1"></label>
+          <label>关联目标 <select id="task-goal"></select></label>
+        </div>
+        <button type="button" id="task-add">添加任务</button>
+      </div>
+      <ul id="task-list" class="item-list"></ul>
+    </section>
+  </aside>
+
+  <section class="panel panel-calendar" aria-label="周历">
+    <div class="cal-head">
+      <h2>周历</h2>
+      <p class="week-range" id="week-range"></p>
+    </div>
+    <nav class="day-selector" id="day-selector" aria-label="按天切换"></nav>
+    <div class="add-block-form">
+      <h3>新增时间块</h3>
+      <div class="form-row">
+        <input type="text" id="block-title" placeholder="时间块标题">
+        <select id="block-day"></select>
+        <label>开始 <input type="time" id="block-start" step="1800" min="08:00" max="19:30" value="09:00"></label>
+        <label>时长(分) <input type="number" id="block-duration" min="30" step="30" value="60"></label>
+        <label>关联任务 <select id="block-task"></select></label>
+      </div>
+      <button type="button" id="block-add">添加时间块</button>
+    </div>
+    <div class="calendar-scroll">
+      <div id="calendar-grid" class="calendar-grid"></div>
+    </div>
+    <p class="legend">提示：弹性块可拖拽（30 分钟吸附）；🔒 为固定事项；时间范围 08:00–20:00。</p>
+  </section>
+
+  <aside class="panel panel-hints" aria-label="容量冲突缓冲提示">
+    <h2>容量 / 冲突 / 缓冲</h2>
+    <div id="hints-summary" class="hints-summary"></div>
+    <div id="hints" class="hints"></div>
+  </aside>
+</main>
+
+<section class="panel panel-status" aria-label="每日状态">
+  <h2>每日状态</h2>
+  <div id="daily-status" class="daily-status"></div>
+</section>
+
+<section class="panel panel-review" aria-label="周复盘">
+  <h2>周复盘</h2>
+  <div class="stack-form">
+    <label>本周进展 <textarea id="review-progress" rows="3"></textarea></label>
+    <label>偏差与原因 <textarea id="review-deviation" rows="3"></textarea></label>
+    <label>下周改进 <textarea id="review-improve" rows="3"></textarea></label>
+    <button type="button" id="review-save">保存周复盘</button>
+  </div>
+</section>
+
+<footer class="footer">
+  <p>演示周：2026-11-16（周一）至 2026-11-22（周日） · 时区 Asia/Shanghai · 本地 IndexedDB · 完全隔离，无网络同步</p>
+</footer>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<dialog id="auth-dialog" class="gate" aria-label="写入外部日历授权门">
+  <h2>写入外部日历（模拟授权）</h2>
+  <p class="notice">这是模拟授权门，<strong>不会连接任何真实日历服务</strong>，不会读取或写入真实日历。</p>
+  <div class="stack-form">
+    <label class="check"><input type="checkbox" id="auth-scope"> 我同意授权范围：仅模拟写入（不连接真实服务）</label>
+    <label>虚拟目标日历
+      <select id="auth-calendar">
+        <option value="">请选择虚拟目标日历</option>
+        <option value="mock-a">虚拟日历 A（合成）</option>
+        <option value="mock-b">虚拟日历 B（合成）</option>
+      </select>
+    </label>
+  </div>
+  <p id="auth-message" class="auth-message" role="status"></p>
+  <div class="auth-actions">
+    <button type="button" id="auth-confirm" disabled>确认模拟写入</button>
+    <button type="button" id="auth-cancel">取消</button>
+  </div>
+</dialog>
+
+<dialog id="block-edit-dialog" class="gate" aria-label="编辑时间块">
+  <h2>编辑时间块</h2>
+  <div class="stack-form">
+    <label>标题 <input type="text" id="edit-title"></label>
+    <div class="form-row">
+      <label>星期 <select id="edit-day"></select></label>
+      <label>开始 <input type="time" id="edit-start" step="1800" min="08:00" max="19:30"></label>
+      <label>时长(分) <input type="number" id="edit-duration" min="30" step="30"></label>
+    </div>
+  </div>
+  <p class="notice">提示：窄屏下可通过此处完成跨日改期。</p>
+  <div class="auth-actions">
+    <button type="button" id="edit-save">保存</button>
+    <button type="button" id="edit-cancel">取消</button>
+  </div>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>

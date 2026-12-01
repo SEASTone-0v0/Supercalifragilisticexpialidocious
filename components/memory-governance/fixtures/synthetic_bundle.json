@@ -1,0 +1,23 @@
+{
+  "schema": "offline-memory-v1",
+  "notice": "SYNTHETIC ONLY: fake people, projects and canaries; no real credentials or profiles. Display names deliberately collide.",
+  "synthetic_integrity_key_hex": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+  "projects": {
+    "project-alpha-001": {"display_name": "same-name", "worktree_id": "synthetic-tree-A"},
+    "project-beta-002": {"display_name": "same-name", "worktree_id": "synthetic-tree-B"}
+  },
+  "principals": {
+    "worker-alpha": {"role": "worker", "projects": ["project-alpha-001"], "classes": ["work-approved", "local-profile"], "operations": ["read", "export", "import", "derive"]},
+    "worker-beta": {"role": "worker", "projects": ["project-beta-002"], "classes": ["work-approved"], "operations": ["read", "export", "import", "derive"]},
+    "local-auditor": {"role": "worker", "projects": ["project-alpha-001", "project-beta-002"], "classes": ["work-approved", "local-profile", "secret"], "operations": ["read", "export"]},
+    "manager": {"role": "manager", "projects": ["project-alpha-001", "project-beta-002"], "classes": ["work-approved", "local-profile", "secret"], "operations": ["read", "export", "import", "derive", "delete", "backup", "restore", "recover"]}
+  },
+  "approved_documents": [
+    {"project_id": "project-alpha-001", "doc_id": "work-note", "version": "v1", "classification": "work-approved", "body": "SYNTHETIC_APPROVED_CANARY_7d3a: robot Kite paints the test box blue."},
+    {"project_id": "project-alpha-001", "doc_id": "work-note", "version": "v2", "classification": "work-approved", "body": "SYNTHETIC_REVISION_2: robot Kite paints the test box orange."},
+    {"project_id": "project-alpha-001", "doc_id": "unrelated-twin", "version": "v1", "classification": "work-approved", "body": "SYNTHETIC_APPROVED_CANARY_7d3a: robot Kite paints the test box blue."},
+    {"project_id": "project-alpha-001", "doc_id": "fake-profile", "version": "v1", "classification": "local-profile", "body": "SYNTHETIC_PROFILE_CANARY_1a6e: fictional robot Mira chooses a square hat."},
+    {"project_id": "project-alpha-001", "doc_id": "fake-secret", "version": "v1", "classification": "secret", "body": "SYNTHETIC_SECRET_CANARY_83bf: a nonfunctional prop, not a credential."},
+    {"project_id": "project-beta-002", "doc_id": "work-note", "version": "v1", "classification": "work-approved", "body": "SYNTHETIC_BETA_CANARY_f209: robot Kite in project B paints the test box green."}
+  ]
+}

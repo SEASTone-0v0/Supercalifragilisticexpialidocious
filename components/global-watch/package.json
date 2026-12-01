@@ -1,0 +1,15 @@
+{
+  "name": "dsh-global-watch",
+  "version": "0.1.0",
+  "private": true,
+  "description": "事件观察与可选资产写入守卫骨架（未安装；未配置资产标识时守卫停用；日志勿公开）",
+  "main": "./index.js",
+  "engines": {
+    "dsh": ">=0.2.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

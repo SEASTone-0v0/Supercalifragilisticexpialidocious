@@ -1,0 +1,4 @@
+# 大统领全局巡回·事件层：观察 Host 事件落盘（<OUT_DIR>/events-YYYYMMDD.jsonl）；可选资产写入守卫默认停用。
+- insert:
+    - id: dsh-global-watch
+      name: 'dsh-global-watch'

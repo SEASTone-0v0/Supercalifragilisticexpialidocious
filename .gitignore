@@ -1,0 +1,39 @@
+# 凭据与本地状态
+.env
+.env.*
+!.env.example
+
+# 依赖与构建产物
+node_modules/
+__pycache__/
+*.pyc
+*.bak*
+lib/*.js.map
+dist/
+coverage/
+.artifacts/
+
+# 运行产物 / 数据库 / 日志 / 归档
+*.sqlite
+*.sqlite3
+*.db
+*.jsonl
+*.zstd
+*.log
+runs/
+test-runs/
+artifacts/
+backups/
+tmp/
+tmp-*
+*.exe
+*.dll
+
+# 记忆删除防护真实台账与验证证据
+components/memory-tombstone/tombstone-ledger.json
+components/memory-tombstone/b2-evidence-*/
+
+# 会话/影子运行真实记录
+shadow-*/
+evidence/
+*.session.json
