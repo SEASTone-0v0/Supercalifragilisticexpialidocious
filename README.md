@@ -1,0 +1,26 @@
+# 大统领 Datongling
+
+1. Windows 双击 `安装.cmd`。安装器用当前账户准备环境、离线体检并启动工作台，以后登录自动运行。预览用 `安装.cmd --dry-run`。首次安装需要联网，未安装 uv 时需要 WinGet。
+2. 在项目的 `.env` 填入已开通的模型 Key，在 `config.toml` 核对模型名。修改后运行下方的停止和启动命令。
+3. 打开 <http://127.0.0.1:18765> 派活或拖入文件。PowerShell 也可单次运行：
+
+```powershell
+$env:UV_PROJECT_ENVIRONMENT = Join-Path $env:LOCALAPPDATA 'Datongling\venv'
+uv run --frozen datongling ask "整理合同要点并周五提醒我" -f 合同.pdf
+```
+
+**后台与排障**　在上述 PowerShell 中运行 `uv run --frozen datongling bg status`；将 `status` 换成 `stop` 或 `start` 可停止或启动。运行 `uv run --frozen datongling check` 可离线体检，服务日志在 `data/logs/app.log`。双击 `卸载.cmd` 停止服务并移除登录任务，保留数据和环境。
+
+**QQ**　在 `config.toml` 启用 `onebot.enabled`，填写 NapCat 正向 WebSocket 地址和 QQ 用户、群白名单，在 `.env` 填 `ONEBOT_ACCESS_TOKEN`。群内 @机器人或使用 `/dt`。
+
+**企微**　启用 `wecom.enabled`，填写 `whitelist.wecom_users`，在 `.env` 填 `WECOM_BOT_ID` 与 `WECOM_BOT_SECRET`。
+
+**备份与迁移**　先停止服务并等单次 CLI 任务结束，再完整复制 `data/`。在 Linux 同版本项目中放回该目录，另行配置 `.env` 和 `config.toml`，运行 `uv sync --frozen && uv run --frozen datongling serve`。历史成品、索引与未完待办随数据目录恢复。
+
+**Docker**　在 Linux 项目目录设置 `web.host = "0.0.0.0"` 并配置 `WEB_TOKEN` 后运行：
+
+```sh
+docker build -t datongling .
+docker run -d --name datongling --restart unless-stopped -p 127.0.0.1:18765:18765 \
+  --env-file .env -v "$PWD/config.toml:/app/config.toml:ro" -v "$PWD/data:/app/data" datongling
+```

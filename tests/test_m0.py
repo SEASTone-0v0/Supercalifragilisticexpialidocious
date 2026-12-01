@@ -81,7 +81,7 @@ def test_configuration():
 def test_runtime():
     assert sys.version_info[:2] == (3, 12)
     for name in ("httpx", "websockets", "aiohttp", "pydantic", "dotenv", "trafilatura",
-                 "fitz", "dateparser", "tzdata", "docx", "openpyxl", "fpdf", "markdown_it",
+                 "pymupdf", "dateparser", "tzdata", "docx", "openpyxl", "fpdf", "markdown_it",
                  "icalendar"):
         importlib.import_module(name)
     from aibot import WSClient, WSClientOptions

@@ -1,3 +1,4 @@
+import errno
 import html
 import ipaddress
 import logging
@@ -74,13 +75,16 @@ class SecretFilter(logging.Filter):
         return logging.makeLogRecord({**record.__dict__, "msg": self.pattern.sub("***", message),
                                       "args": (), "exc_info": None, "exc_text": None, "stack_info": None})
 
-def load_config(home=None):
+def load_config(home=None, *, data_dir=None, initialize=True):
     home = Path(home or os.getenv('DATONGLING_HOME') or ROOT)
     load_dotenv(home / ".env", override=False)
     path = home / "config.toml"
     with (path if path.exists() else ROOT / "config.example.toml").open("rb") as stream:
         cfg = tomllib.load(stream)
-    root = (home / os.getenv("DATONGLING_DATA_DIR", "data")).resolve()
+    root = Path(data_dir or home / os.getenv("DATONGLING_DATA_DIR", "data")).resolve()
+    cfg.update(data_dir=root, home=home)
+    if not initialize:
+        return cfg
     for name in ("inbox", "artifacts", "journals", "logs"):
         safe_data_path(root, name).mkdir(parents=True, exist_ok=True)
     path = safe_data_path(root, "logs/app.log")
@@ -98,4 +102,23 @@ def load_config(home=None):
     logger.addHandler(handler)
     logger.setLevel(logging.INFO)
     logger.propagate = False
-    return {**cfg, "data_dir": root, "home":home}
+    return cfg
+
+def acquire_instance_lock(data_dir):
+    path = safe_data_path(data_dir, "run.lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = path.open("a+b")
+    try:
+        handle.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        handle.close()
+        if exc.errno in (errno.EAGAIN, errno.EACCES):
+            raise BlockingIOError("数据目录已有运行实例") from exc
+        raise
+    return handle

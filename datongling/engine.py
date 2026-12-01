@@ -12,7 +12,6 @@ from .config import safe_data_path, wrap_untrusted
 from .exporter import refresh_views
 from .ingest import extract_attachment, fetch_article
 from .llm import Budget, BudgetExceeded, InvalidStructure, Router, compact
-from .renderers import Publication, stage
 from .schemas import AttachmentRef, Contract, DeliverableSpec, ExtractionResult, TodoDraft
 from .timeparse import build_14d_anchor_table, reconcile_due_time
 
@@ -208,6 +207,8 @@ class Engine:
         now = datetime.fromtimestamp(self.clock(),self.zone)
         t, ver = int(now.timestamp()), previous+1
         blueprint = result.deliverable.blueprint if result.deliverable else None
+        if blueprint:
+            from .renderers import stage
         prepared = stage(self.cfg,blueprint,target,ver,now.date()) if blueprint else nullcontext(([],None))
         todos = [(v,reconcile_due_time(v,base,self.zone.key)) for v in result.todos]
         with prepared as (files,publish), self.db.batch() as db:
@@ -259,6 +260,7 @@ class Engine:
                 target = safe_data_path(root,f"artifacts/T{ident:03d}/v{ver}")
                 temp = safe_data_path(root,"artifacts/"+rev["staging_dir"])
                 if temp.is_dir():
+                    from .renderers import Publication
                     Publication(temp,target)()
                 else:
                     # Power loss after rename, before committing the SQLite acknowledgement.

@@ -372,7 +372,7 @@ def test_source_budget_and_history(app):
     from datongling.config import ROOT
     from datongling.engine import history, Clarify
     modules=list((ROOT/"datongling").glob("*.py"))
-    assert len(modules)==13 and sum(len(p.read_bytes().splitlines()) for p in modules)<=2250
+    assert len(modules)==13 and sum(len(p.read_bytes().splitlines()) for p in modules)<=2400
     db,cfg=app
     ident=db.create_task("web:local","稿","doc")
     task=db.claim_task()

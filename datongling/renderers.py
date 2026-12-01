@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import fitz
+import pymupdf as fitz
 from docx import Document
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn

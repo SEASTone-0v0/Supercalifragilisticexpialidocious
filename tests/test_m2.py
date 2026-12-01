@@ -6,7 +6,7 @@ from datetime import date, datetime
 from base64 import b64decode
 from io import BytesIO
 
-import fitz
+import pymupdf as fitz
 import httpx
 import pytest
 from docx import Document

@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-import dateparser
 
 from .schemas import QuickCommandOutcome
 
@@ -93,6 +92,7 @@ def parse_time(expr, base_dt, tz_name, *, fallback=True):
         result = _rule(s, base)
         if result is not None or not fallback:
             return result or DueTime()
+        import dateparser
         dt = dateparser.parse(expr, languages=["zh"], settings={"RELATIVE_BASE": base.replace(tzinfo=None),
                               "TIMEZONE":tz_name, "PREFER_DATES_FROM":"future"})
         if dt:

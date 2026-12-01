@@ -13,12 +13,7 @@ from tempfile import NamedTemporaryFile
 from urllib.parse import urljoin
 from zoneinfo import ZoneInfo
 
-import fitz
 import httpx
-import trafilatura
-from docx import Document
-from openpyxl import load_workbook
-from PIL import Image
 
 from .config import is_sender_allowed, safe_data_path, validate_external_url, wrap_untrusted
 from .exporter import refresh_views
@@ -47,6 +42,7 @@ async def fetch_article(url, transport=None):
                         if len(body) + len(chunk) > 15_000_000:
                             raise ValueError("网页超过 15 MB")
                         body.extend(chunk)
+                    import trafilatura
                     article = await asyncio.to_thread(trafilatura.extract, bytes(body))
                     return wrap_untrusted(url, article or "")
     raise ValueError("网页重定向超过五跳")
@@ -123,6 +119,7 @@ def extract_attachment(root, ref):
     path = safe_data_path(root, ref.rel_path)
     texts, images, ext = [], [], path.suffix.lower()
     if ext == ".pdf":
+        import pymupdf as fitz
         with fitz.open(path) as pdf:
             for page in pdf:
                 text = page.get_text()
@@ -130,6 +127,7 @@ def extract_attachment(root, ref):
                 if len(images) < 15 and len("".join(text.split())) < 30 and (page.get_image_info() or page.get_drawings()):
                     images.append(picture(page.get_pixmap(dpi=150).tobytes("png")))
     elif ext == ".docx":
+        from docx import Document
         doc = Document(path)
         for p in doc.paragraphs:
             style = re.fullmatch(r"Heading ([1-9])", p.style.name)
@@ -140,6 +138,7 @@ def extract_attachment(root, ref):
                 if i == 0:
                     texts.append("|" + "---|"*len(row.cells))
     elif ext == ".xlsx":
+        from openpyxl import load_workbook
         book = load_workbook(path, read_only=True, data_only=True)
         try:
             for sheet in book:
@@ -157,6 +156,7 @@ def extract_attachment(root, ref):
         finally:
             book.close()
     elif ext in (".png", ".jpeg", ".jpg", ".webp", ".bmp", ".gif"):
+        from PIL import Image
         with Image.open(path) as im:
             im.thumbnail((2048, 2048))
             with io.BytesIO() as buf:
