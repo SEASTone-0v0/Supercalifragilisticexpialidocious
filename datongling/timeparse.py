@@ -13,17 +13,14 @@ WEEK = "一二三四五六日"
 DIGITS = "零一二三四五六七八九"
 NUM = r"[\d零一二两三四五六七八九十]+"
 
-
 def local(dt, zone):
     tz = ZoneInfo(zone)
     return dt.astimezone(tz) if dt.tzinfo else dt.replace(tzinfo=tz)
-
 
 def build_14d_anchor_table(base_dt, tz_name):
     start = local(base_dt, tz_name).date()
     days = (start + timedelta(days=i) for i in range(14))
     return "\n".join(f"{d} (周{WEEK[d.weekday()]})" for d in days)
-
 
 def number(s):
     if s.isdecimal():
@@ -36,7 +33,6 @@ def number(s):
         raise ValueError("无效数字")
     return DIGITS.index(s)
 
-
 @dataclass(frozen=True)
 class DueTime:
     due: datetime | None = None
@@ -47,7 +43,6 @@ class DueTime:
     def remind_at(self):
         if self.due:
             return int(self.due.timestamp()) - (0 if self.all_day else 900)
-
 
 def _rule(s, base):
     day = base.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -89,7 +84,6 @@ def _rule(s, base):
         minute = fractions[suffix] if suffix in fractions else number((suffix or minutes or "0").rstrip("分"))
         return DueTime(day.replace(hour=h, minute=minute), False, 1)
 
-
 def parse_time(expr, base_dt, tz_name, *, fallback=True):
     base = local(base_dt, tz_name)
     s = re.sub(r"\s+", "", expr)
@@ -109,13 +103,11 @@ def parse_time(expr, base_dt, tz_name, *, fallback=True):
         pass
     return DueTime()
 
-
 def reconcile_due_time(draft, base_dt, tz_name):
     rule = parse_time(draft.raw_time_expr, base_dt, tz_name)
     if rule.due or not draft.due_iso:
         return rule
     return DueTime(local(draft.due_iso, tz_name), draft.all_day, min(.5, draft.confidence))
-
 
 def try_handle_quick_command(db, cfg, chat_key, text, now_dt):
     text = text.strip()

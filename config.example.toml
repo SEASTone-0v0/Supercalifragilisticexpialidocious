@@ -45,6 +45,7 @@ wecom_users = []
 host = "127.0.0.1"
 port = 18765
 token_env = "WEB_TOKEN"
+calendar_token_env = "CALENDAR_TOKEN"
 
 [onebot]
 enabled = false

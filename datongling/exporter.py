@@ -15,7 +15,6 @@ from .config import safe_data_path
 START, END = "<!-- AUTO-START -->", "<!-- AUTO-END -->"
 STATUS = {"open":"待办", "done":"已完成", "cancelled":"已取消", "pending_confirmation":"待确认"}
 
-
 def atomic_write(path, data):
     data = data.encode("utf-8") if isinstance(data, str) else data
     temp = None
@@ -30,7 +29,6 @@ def atomic_write(path, data):
         if temp:
             temp.unlink(missing_ok=True)
 
-
 def artifact_links(root, artifacts):
     links = []
     for item in json.loads(artifacts):
@@ -41,7 +39,6 @@ def artifact_links(root, artifacts):
             continue
         links.append({"name":item["name"], "href":"./artifacts/"+quote(relative.as_posix())})
     return links
-
 
 def calendar_bytes(todos, zone):
     cal = Calendar()
@@ -69,11 +66,9 @@ def calendar_bytes(todos, zone):
         cal.add_component(item)
     return cal.to_ical()
 
-
 def markdown(value):
     return re.sub(r"([\\\[\]()*_\x60#!])", r"\\\1", " ".join(str(value).splitlines())
                   .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
-
 
 def write_journal(path, day, tasks, todos, events):
     lines = [START, f"## 今日概览 · {day}", f"{len(tasks)} 项任务 · {len(todos)} 项待办", "", "### 任务与成品"]
@@ -94,7 +89,6 @@ def write_journal(path, day, tasks, todos, events):
     else:
         atomic_write(path, block + b"\n\n" + old)
 
-
 def refresh_views(db, cfg, now_dt=None):
     root, zone = cfg["data_dir"], ZoneInfo(cfg["app"]["timezone"])
     def day(timestamp):
@@ -108,11 +102,9 @@ def refresh_views(db, cfg, now_dt=None):
                                                     "files":artifact_links(root,r["artifacts_json"])})
         todos = [dict(r) for r in c.execute("SELECT * FROM todos ORDER BY due_at,id")]
         events = [dict(r) for r in c.execute("SELECT * FROM events ORDER BY date_local,time_local,seq")]
-    dates = {today, *(e["date_local"] for e in events)}
+    dates = {today, *(e["date_local"] for e in events), *(v["day"] for t in tasks.values() for v in t["versions"])}
     for r in [*tasks.values(), *todos]:
         dates.update((day(r["created_at"]), day(r["updated_at"])))
-    for t in tasks.values():
-        dates.update(v["day"] for v in t["versions"])
     for d in sorted(dates):
         daily_tasks = [{**t,"versions":[v for v in t["versions"] if v["day"] == d]} for t in tasks.values()
                        if d in (day(t["created_at"]),day(t["updated_at"])) or any(v["day"] == d for v in t["versions"])]
@@ -126,7 +118,6 @@ def refresh_views(db, cfg, now_dt=None):
     atomic_write(safe_data_path(root,"board-data.js"), "window.__BOARD_DATA__ = "+payload+";\n")
     atomic_write(safe_data_path(root,"看板.html"), Path(__file__).with_name("assets").joinpath("看板.html").read_bytes())
     atomic_write(safe_data_path(root,"calendar.ics"), calendar_bytes(todos,zone))
-
 
 class ProjectionDebouncer:
     def __init__(self, db, cfg, delay=2):

@@ -16,7 +16,6 @@ from .renderers import Publication, stage
 from .schemas import AttachmentRef, Contract, DeliverableSpec, ExtractionResult, TodoDraft
 from .timeparse import build_14d_anchor_table, reconcile_due_time
 
-
 class Action(Contract):
     tool: Literal["search_history_tasks","read_task_revision","upsert_todo","render_deliverable","ask_clarification"]
     query: str = ""
@@ -25,22 +24,21 @@ class Action(Contract):
     deliverable: DeliverableSpec | None = None
     finished: bool = False
 
-
 class Clarify(ValueError):
     pass
-
 
 def history(db, parent):
     row = db.one("SELECT structured_spec FROM task_revisions WHERE task_id=? AND version=?",
                  (parent["id"],parent["latest_ver"]))
     spec = compact(json.loads(row[0])) if row else "{}"
     capsule = compact(json.loads(parent["summary_capsule"]))
-    # Byte limits upper-bound byte-level tokenizer counts, including JSON punctuation.
-    # Never truncate financial rows or send invalid JSON to the writer.
-    if len(spec.encode()) > 1398 or len(capsule.encode()) > 600:
+    def tokens(text):
+        ascii_count = sum(map(str.isascii,text))
+        return len(text)-ascii_count+(ascii_count+3)//4
+    spec_size, capsule_size = tokens(spec), tokens(capsule)
+    if spec_size>1800 or capsule_size>600 or spec_size+capsule_size>1999:
         raise Clarify("上版蓝图超出历史上下文预算，请附上需要修改的表页或段落。")
     return capsule+"\n"+spec
-
 
 class Engine:
     def __init__(self, db, cfg, router=None, clock=time.time):
@@ -48,7 +46,7 @@ class Engine:
         self.zone = ZoneInfo(cfg["app"]["timezone"])
         self.router = router or Router(db,cfg)
 
-    async def run_once(self):
+    async def run_once(self,task_id=None):
         now = int(self.clock())
         published = await asyncio.to_thread(self._publish_pending)
         self.db.one("UPDATE tasks SET status='queued' WHERE status='collecting' AND expires_at<=?", (now,),write=True)
@@ -56,7 +54,7 @@ class Engine:
             status='waiting_user' AND expires_at<=? RETURNING id""", (now,now), write=True)
         if expired:
             self.db.changed()
-        task = self.db.claim_task(now)
+        task = self.db.claim_task(now,task_id)
         if not task:
             if (expired or published) and not self.db.on_change:
                 refresh_views(self.db,self.cfg,datetime.fromtimestamp(now,self.zone))
@@ -76,6 +74,9 @@ class Engine:
                     self._wait(task,str(exc))
                 finally:
                     heartbeat.cancel()
+        except asyncio.CancelledError:
+            self.db.one("UPDATE tasks SET status='queued',lease_token=NULL,lease_until=0 WHERE id=? AND lease_token=?",(ident,token),write=True)
+            raise
         finally:
             self.db.finish_task(ident,token,"failed",self.clock())
             if not self.db.on_change:
@@ -133,8 +134,7 @@ class Engine:
                 recent = list({r["id"]:r for r in [*hits,*recent]}.values())[:15]
             catalog = [[r["id"],r["title"][:48],datetime.fromtimestamp(r["updated_at"],self.zone).date().isoformat()]
                        for r in recent]
-            catalog_text = wrap_untrusted("历史任务目录", compact(catalog))
-            extra = "\n如需继承，请选 inherit_task_id。"+catalog_text
+            extra = "\n如需继承，请选 inherit_task_id。"+wrap_untrusted("历史任务目录",compact(catalog))
         else:
             extra = "\n上版资料：\n"+history(db,parent)
         heavy = bool(re.search(r"!gpt|用\s*gpt",text,re.I))

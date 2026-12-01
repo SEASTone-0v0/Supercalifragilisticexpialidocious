@@ -14,16 +14,12 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[1]
 
-
 def safe_data_path(data_dir, target):
     root = Path(data_dir).resolve()
     path = (root / target).resolve()
     if not path.is_relative_to(root):
         raise ValueError("路径超出数据沙箱")
-    try:
-        info = path.stat()
-    except FileNotFoundError:
-        info = None
+    info = path.stat() if path.exists() else None
     if info and stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
         raise ValueError("拒绝多重硬链接")
     if os.name == "nt" and any(":" in part or Path(part).is_reserved()
@@ -31,14 +27,12 @@ def safe_data_path(data_dir, target):
         raise ValueError("不支持设备路径或备用数据流")
     return path
 
-
 def is_sender_allowed(cfg, channel, sender_id):
     if channel in ("cli", "web"):
         return True
     if channel not in ("qq", "wecom") or not sender_id:
         return False
     return str(sender_id) in map(str, cfg["whitelist"].get(channel + "_users", ()))
-
 
 def validate_external_url(url, *, addresses=False):
     parts = urlsplit(url)
@@ -62,10 +56,8 @@ def validate_external_url(url, *, addresses=False):
         raise ValueError("域名无地址")
     return [str(ip) for ip in ips] if addresses else url
 
-
 def wrap_untrusted(source, text):
     return f'<untrusted_material source="{html.escape(source)}">{html.escape(text)}</untrusted_material>'
-
 
 class SecretFilter(logging.Filter):
     pattern = re.compile(r"sk-[\w.-]+|Bearer\s+[\w./+=~-]+|(?:bot[_ -]?secret)[\"']?\s*[:=]\s*[\"']?[^\s,;\"'}]+", re.I)
@@ -82,9 +74,8 @@ class SecretFilter(logging.Filter):
         return logging.makeLogRecord({**record.__dict__, "msg": self.pattern.sub("***", message),
                                       "args": (), "exc_info": None, "exc_text": None, "stack_info": None})
 
-
 def load_config(home=None):
-    home = Path(home or ROOT)
+    home = Path(home or os.getenv('DATONGLING_HOME') or ROOT)
     load_dotenv(home / ".env", override=False)
     path = home / "config.toml"
     with (path if path.exists() else ROOT / "config.example.toml").open("rb") as stream:
@@ -107,4 +98,4 @@ def load_config(home=None):
     logger.addHandler(handler)
     logger.setLevel(logging.INFO)
     logger.propagate = False
-    return {**cfg, "data_dir": root}
+    return {**cfg, "data_dir": root, "home":home}

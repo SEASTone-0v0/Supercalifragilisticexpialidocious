@@ -26,7 +26,6 @@ from .schemas import DocBlock, DocIR, DocTable
 BLUE = "1E3A5F"
 FONT = Path(__file__).with_name("assets") / "fonts/NotoSansSC-Regular-GB.ttf"
 
-
 def blocks(ir):
     if isinstance(ir, DocIR):
         yield from ir.blocks
@@ -35,7 +34,6 @@ def blocks(ir):
             yield DocBlock(kind="heading", text=tab.name)
             rows = [["" if v is None else str(v) for v in row] for row in tab.rows]
             yield DocTable(headers=[c.name for c in tab.columns], rows=rows)
-
 
 def docx_file(path, ir, cfg):
     doc = Document()
@@ -87,7 +85,6 @@ def docx_file(path, ir, cfg):
                 p._p.get_or_add_pPr().append(shade)
     doc.save(path)
 
-
 def xlsx_file(path, ir):
     book = Workbook()
     book.remove(book.active)
@@ -119,7 +116,6 @@ def xlsx_file(path, ir):
                 total.number_format = sheet.cell(2,i).number_format
     book.save(path)
 
-
 class BusinessPDF(FPDF):
     def header(self):
         self.set_fill_color("#"+BLUE)
@@ -129,7 +125,6 @@ class BusinessPDF(FPDF):
         self.set_y(-14)
         self.set_font("Report", size=9)
         self.cell(0, 8, f"第 {self.page_no()} / {{nb}} 页", align="C")
-
 
 def pdf_file(path, ir, cfg):
     pdf = BusinessPDF()
@@ -157,7 +152,6 @@ def pdf_file(path, ir, cfg):
                 pdf.multi_cell(0, 8, line, new_x="LMARGIN", new_y="NEXT", wrapmode="CHAR")
     pdf.output(path)
 
-
 def markup(ir, fmt):
     def escaped(text):
         return re.sub(r"([^\w\s\u0080-\U0010ffff])", r"\\\1", text).replace("\n", " ")
@@ -184,7 +178,6 @@ def markup(ir, fmt):
             '@media print{tr,blockquote{break-inside:avoid}h1,h2,h3{break-after:avoid}thead{display:table-header-group}}'
             '</style><main>'+body+'</main></html>')
 
-
 def verify(path, fmt):
     if not path.stat().st_size:
         raise ValueError("空文件")
@@ -201,7 +194,6 @@ def verify(path, fmt):
     elif not MarkdownIt().parse(path.read_text("utf-8")):
         raise ValueError("空 Markdown")
 
-
 @dataclass
 class Publication:
     folder: Path
@@ -212,7 +204,6 @@ class Publication:
         if self.target.exists():
             raise FileExistsError(self.target)
         os.replace(self.folder, self.target)
-
 
 @contextmanager
 def stage(cfg, ir, task, ver, day: date):
@@ -229,12 +220,11 @@ def stage(cfg, ir, task, ver, day: date):
         for fmt in dict.fromkeys(ir.formats):
             name = f"{day:%Y%m%d}_{title}_T{task:03d}_v{ver}.{fmt}"
             path = safe_data_path(root, Path(folder)/name)
-            if fmt == "docx":
-                docx_file(path, ir, cfg)
+            if fmt in ("docx","pdf"):
+                renderer = docx_file if fmt == "docx" else pdf_file
+                renderer(path,ir,cfg)
             elif fmt == "xlsx":
                 xlsx_file(path, ir)
-            elif fmt == "pdf":
-                pdf_file(path, ir, cfg)
             else:
                 path.write_text(markup(ir,fmt), "utf-8")
             with path.open("rb+") as stream:

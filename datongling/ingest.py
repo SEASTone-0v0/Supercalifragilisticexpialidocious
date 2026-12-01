@@ -25,19 +25,19 @@ from .exporter import refresh_views
 from .schemas import AttachmentRef
 from .timeparse import try_handle_quick_command
 
+async def public_stream(client, url):
+    target = httpx.URL(url)
+    ips = await asyncio.to_thread(validate_external_url,str(target),addresses=True)
+    return client.stream("GET",target.copy_with(host=ips[0]),
+        headers={"Host":target.netloc.decode(),"Accept-Encoding":"identity"},extensions={"sni_hostname":target.raw_host.decode()})
 
 async def fetch_article(url, transport=None):
     async with asyncio.timeout(15):
         for _ in range(6):
-            target = httpx.URL(url)
-            ips = await asyncio.to_thread(validate_external_url, str(target), addresses=True)
-            # A fresh pool also isolates certificates for hosts sharing a CDN IP.
-            async with httpx.AsyncClient(transport=transport, trust_env=False, follow_redirects=False) as client:
-                async with client.stream("GET", target.copy_with(host=ips[0]),
-                        headers={"Host": target.netloc.decode(), "Accept-Encoding": "identity"},
-                        extensions={"sni_hostname": target.raw_host.decode()}) as res:
+            async with httpx.AsyncClient(transport=transport,trust_env=False) as client:
+                async with await public_stream(client,url) as res:
                     if res.has_redirect_location:
-                        url = urljoin(str(target), res.headers["location"])
+                        url = urljoin(url,res.headers["location"])
                         continue
                     res.raise_for_status()
                     if res.headers.get("content-encoding", "identity") != "identity":
@@ -48,9 +48,13 @@ async def fetch_article(url, transport=None):
                             raise ValueError("网页超过 15 MB")
                         body.extend(chunk)
                     article = await asyncio.to_thread(trafilatura.extract, bytes(body))
-                    return wrap_untrusted(str(target), article or "")
+                    return wrap_untrusted(url, article or "")
     raise ValueError("网页重定向超过五跳")
 
+async def file_chunks(path):
+    with path.open("rb") as stream:
+        while chunk := await asyncio.to_thread(stream.read,65536):
+            yield chunk
 
 async def store_attachment(root, name, chunks, created_at):
     ext = Path(name).suffix.lower()
@@ -79,7 +83,6 @@ async def store_attachment(root, name, chunks, created_at):
     finally:
         temp.unlink(missing_ok=True)
 
-
 async def expand_forward(nodes, get_forward_msg):
     lines, times, seen = [], [], set()
     count = 0
@@ -93,9 +96,7 @@ async def expand_forward(nodes, get_forward_msg):
             node = entry.get("data", entry)
             ts = node.get("time")
             who = node.get("nickname") or node.get("sender", {}).get("nickname", "未知")
-            segments = node.get("content", node.get("message", []))
-            if entry.get("type") == "forward":
-                segments = [entry]
+            segments = [entry] if entry.get("type") == "forward" else node.get("content",node.get("message",[]))
             if isinstance(segments, str):
                 segments = [{"type": "text", "data": {"text": segments}}]
             for segment in segments:
@@ -115,15 +116,12 @@ async def expand_forward(nodes, get_forward_msg):
         await visit(nodes, 1)
     return wrap_untrusted("QQ合并转发", "\n".join(lines)), min(times, default=None)
 
-
 def picture(data):
     return "data:image/png;base64," + base64.b64encode(data).decode()
 
-
 def extract_attachment(root, ref):
     path = safe_data_path(root, ref.rel_path)
-    texts, images = [], []
-    ext = path.suffix.lower()
+    texts, images, ext = [], [], path.suffix.lower()
     if ext == ".pdf":
         with fitz.open(path) as pdf:
             for page in pdf:
@@ -168,7 +166,6 @@ def extract_attachment(root, ref):
         texts.append(path.read_text("utf-8"))
     return wrap_untrusted(ref.name, "\n".join(texts)), images
 
-
 @dataclass
 class Group:
     task: int
@@ -176,7 +173,6 @@ class Group:
     deadline: float
     active: int = 0
     timer: asyncio.TimerHandle | None = None
-
 
 class Inbox:
     """prepare(env) may download attachments/expand forwards and returns the enriched envelope."""
@@ -232,11 +228,7 @@ class Inbox:
                         path = safe_data_path(root, ref.rel_path)
                         if not path.is_relative_to(root / "inbox"):
                             raise ValueError("入站附件必须位于 inbox")
-                        async def chunks():
-                            with path.open("rb") as stream:
-                                while chunk := await asyncio.to_thread(stream.read, 65536):
-                                    yield chunk
-                        stored = await store_attachment(root,ref.name,chunks(),dt)
+                        stored = await store_attachment(root,ref.name,file_chunks(path),dt)
                         if ref.sha256 and ref.sha256 != stored.sha256:
                             raise ValueError("附件哈希不匹配")
                         ready.attachments[i] = stored.model_copy(update={"mime_type":ref.mime_type})
