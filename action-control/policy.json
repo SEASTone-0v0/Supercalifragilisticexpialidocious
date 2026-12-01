@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "task_budget_cents": 2000,
+  "daily_budget_cents": 5000,
+  "day_timezone": "Asia/Shanghai",
+  "max_active_tasks": 2,
+  "max_active_per_account": 1,
+  "short_timeout_seconds": 180,
+  "file_timeout_seconds": 1200,
+  "max_retries": 2,
+  "lease_seconds": 30,
+  "outbox_max_attempts": 3,
+  "allowed_actions": ["synthetic_increment"],
+  "allowed_resource_prefix": "synthetic://local/",
+  "storage_subdirectory": "test-runs",
+  "notification_mode": "local_outbox_only",
+  "external_notifications_enabled": false,
+  "quiet_hours": null
+}
