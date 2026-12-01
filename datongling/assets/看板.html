@@ -6,13 +6,13 @@
 main{max-width:68rem;margin:auto;padding:clamp(20px,5vw,70px)}header{border-bottom:3px solid #24624e}h1{font-size:clamp(2rem,5vw,3.5rem);margin:0 0 .35em}
 h2{font-size:1.2rem;margin:0 0 .7rem}section{padding:1.3rem;border:1px solid #d7dfd6;background:#fff;border-radius:.5rem}
 #stats,.grid{display:grid;gap:1rem;margin:1.2rem 0}#stats{grid-template-columns:repeat(3,1fr)}.grid{grid-template-columns:1fr 1fr}
-strong{display:block;font-size:2rem;color:#24624e}article{padding:.65rem 0;border-top:1px solid #e3e8df;overflow-wrap:anywhere}
+strong{display:block;font-size:2rem;color:#24624e}article{white-space:pre-wrap;padding:.65rem 0;border-top:1px solid #e3e8df;overflow-wrap:anywhere}
 small{display:block;color:#52685e}a{color:#175c64;margin-left:.65rem}@media(max-width:640px){.grid{grid-template-columns:1fr}#stats{gap:.4rem}#stats section{padding:.75rem}}
-</style><main><header><h1>工作看板</h1></header><div id="stats"></div><div class="grid">
+.badge,.version{display:inline-block;border-radius:1em;padding:0 .6em;margin:.2em;background:#e9f1ef}.late{color:#962b29;background:#ffe0db}.high{color:#824109;background:#ffead4}</style><main><header><h1>工作看板</h1></header><div id="stats"></div><div class="grid">
 <section id="todos"><h2>待办清单</h2></section><section id="tasks"><h2>任务与成品</h2></section></div>
 <section id="events"><h2>近期动态</h2></section></main><script src="./board-data.js"></script><script>
 "use strict";
-const data = window.__BOARD_DATA__;
+const data = window.__BOARD_DATA__ || {tasks:[],todos:[],events:[]};
 function add(parent, tag, text) {
   const node = document.createElement(tag);
   node.textContent = text;
@@ -20,19 +20,30 @@ function add(parent, tag, text) {
   return node;
 }
 const get = id => document.getElementById(id);
-for (const [label, value] of [["待处理", data.todos.filter(t => t.status === "待办").length],
+if(data.generated_at) add(document.querySelector("header"),"small","更新于 "+new Date(data.generated_at).toLocaleString());
+for (const [label, value] of [["待处理", data.todos.filter(t => ["待办","[待确认时间]"].includes(t.status)).length],
                               ["任务", data.tasks.length], ["成品版本", data.tasks.reduce((n,t)=>n+t.versions.length,0)]]) {
   add(add(get("stats"), "section", label), "strong", value);
 }
 for (const t of data.todos) {
-  add(add(get("todos"), "article", "#" + t.id + " · " + t.title), "small", t.due + " · " + t.status);
+  const row = add(get("todos"),"article","#"+t.id+" · "+t.title);
+  add(row,"small",t.status === "[待确认时间]" ? t.status : t.due+" · "+t.status);
+  if(t.status === "待办" && Date.now() >= (t.due_at+(t.all_day ? 86400 : 0))*1000) add(row,"span","逾期").className="badge late";
+  if(t.priority==="high") add(row,"span","高优").className="badge high";
 }
 for (const task of data.tasks) {
   const row = add(get("tasks"), "article", "T" + String(task.id).padStart(3,"0") + " · " + task.title);
+  const states={collecting:"收件中",queued:"排队中",running:"执行中",done:"已完成",failed:"失败",waiting_user:"等待补充",publishing:"发布中",cancelled:"已取消"};
+  add(row,"small",states[task.status] || task.status);
+  if(task.versions.length) add(row,"span",task.versions.map(v=>"v"+v.version).join(" → ")).className="version";
   for (const v of task.versions) {
     const version = add(row, "small", "v" + v.version);
     for (const f of v.files) {
-      if (f.href.startsWith("./artifacts/")) add(version, "a", f.name).href = f.href;
+      if (f.href.startsWith("./artifacts/")) {
+        const a=add(version,"a",f.name);
+        a.href=f.href; a.target="_blank"; a.rel="noopener";
+        add(version,"span",f.name.split(".").pop().toUpperCase()).className="badge";
+      }
     }
   }
 }

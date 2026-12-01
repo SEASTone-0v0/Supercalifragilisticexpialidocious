@@ -210,7 +210,7 @@ async def test_cross_day(app,monkeypatch):
     prompts=[]
     def respond(req):
         payload=json.loads(req.content)
-        prompt=payload["messages"][1]["content"][0]["text"]
+        prompt=payload["messages"][1]["content"]
         prompts.append(prompt)
         if len(prompts)==1:
             prior=sheet().model_dump()
@@ -342,7 +342,7 @@ async def test_parent_resolution(app,monkeypatch,mode):
     def respond(req):
         nonlocal phase
         phase+=1
-        prompt=json.loads(req.content)["messages"][1]["content"][0]["text"]
+        prompt=json.loads(req.content)["messages"][1]["content"]
         if phase in (1,2):
             return completion(dict(intent="doc",title=("预算" if phase==1 else "会议"),
                                    deliverable={"blueprint":sheet().model_dump()}))
@@ -417,7 +417,7 @@ async def test_router_hard_timeout_missing_key_and_loop_budget(app,monkeypatch):
         reply=await router.call("fast_extract","问",ExtractionResult)
     assert len(calls)==2 and reply.provider=="gemini"
     with pytest.raises(BudgetExceeded):
-        await router.call("doc_writer","甲"*17000,ExtractionResult,budget=Budget())
+        await router.call("doc_writer","甲"*49000,ExtractionResult,budget=Budget())
     assert len(calls)==2
 
 

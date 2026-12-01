@@ -11,41 +11,50 @@ button{cursor:pointer;padding:.22rem .75rem;margin:.25rem;color:#175554;backgrou
 button.primary{background:#175554;color:white}#drop{border:1px dashed #699896;padding:.7rem;margin:.6rem 0}#alerts{border-left:5px solid #b35a27}
 article{padding:.5rem 0;border-top:1px solid #e4e8ea;white-space:pre-wrap;overflow-wrap:anywhere}a{color:#075d76;margin-right:.5rem}output{display:block;min-height:1.6em}small{color:#576a70}
 @media(max-width:650px){main{display:block}body{padding:.6rem}}
-</style>
+#drop.active{background:#d9eeeb;border:2px solid #246366}</style>
 <header><h1>大统领工作台</h1><output id="notice" role="status"></output></header>
 <main><div><section><h2>派发任务</h2><form id="ask"><textarea aria-label="任务内容" rows="3" placeholder="写下任务，或输入「待办」"></textarea>
-<div id="drop">拖入多个附件，或 <input type="file" multiple aria-label="选择附件"></div><button class="primary">提交任务</button></form></section>
+<div id="drop">拖入多个附件，或 <input type="file" multiple aria-label="选择附件"></div><div id="files"></div><button class="primary">提交任务（Ctrl+Enter）</button></form></section>
 <section hidden id="alerts"><h2>投递待核对</h2><small>请先查看对话是否已收到，再决定补发。</small><div id="issues"></div></section>
 <section><h2>任务与成品</h2><div id="tasks"></div></section><section><h2>本地回执</h2><div id="replies"></div></section></div>
-<div><section><h2>待办</h2><div id="todos"></div></section><section><h2>模型密钥</h2><form id="keys"><select aria-label="供应商"></select>
+<div><section><h2>待办</h2><div id="todos"></div></section><section><h2>模型密钥</h2><p>快速提取 · 意图与待办<br>多模态长文 · 图片与长材料<br>文档写作 · 成品蓝图<br>深度推理 · 复杂核对</p><form id="keys"><select aria-label="供应商"></select>
 <input type="password" autocomplete="new-password" aria-label="API Key" placeholder="输入新的 API Key">
 <button>保存</button><button value="test">测试连接</button></form></section></div></main>
 <script>
 'use strict';
 const $=q=>document.querySelector(q), token=new URLSearchParams(location.search).get('token');
-const labels={collecting:'收件中',queued:'排队中',running:'执行中',publishing:'正在发布',waiting_user:'等待补充',done:'已完成',failed:'失败',cancelled:'已取消',open:'待办',pending_confirmation:'待确认'};
+const labels={collecting:'收件中',queued:'排队中',running:'执行中',publishing:'正在发布',waiting_user:'等待补充',done:'已完成',failed:'失败',cancelled:'已取消',open:'待办',pending_confirmation:'[待确认时间]'};
 function el(tag,text){const n=document.createElement(tag);n.textContent=text;return n}
 function url(path){const u=new URL(path,location.href);if(token)u.searchParams.set('token',token);return u}
 async function api(path,data){const opt={headers:token?{Authorization:'Bearer '+token}:{}};
  if(data){opt.method='POST';if(data instanceof FormData)opt.body=data;else{opt.headers['Content-Type']='application/json';opt.body=JSON.stringify(data)}}
- const r=await fetch(path,opt);if(!r.ok)throw Error('请求失败 '+r.status);return r.json()}
-async function act(path,data){try{const r=await api(path,data);$('#notice').textContent=typeof r.result==='number'?'已收件 T'+r.result:r.result||'已收件';await refresh();return true}
+ const r=await fetch(path,opt);if(!r.ok)throw Error((await r.text()) || "请求失败 "+r.status);return r.json()}
+async function act(path,data){try{const r=await api(path,data);$('#notice').textContent=typeof r.result==='number'?'已收件 T'+String(r.result).padStart(3,'0'):r.result||'已收件';await refresh();return true}
  catch(e){$('#notice').textContent=e.message;return false}}
 function button(text,fn){const b=el('button',text);b.onclick=fn;return b}
 function list(id,rows,render){$(id).replaceChildren(...(rows.length?rows.map(render):[el('small','暂无记录')]))}
 async function refresh(){try{const s=await api('/api/state');
- list('#tasks',s.tasks,t=>{const n=el('article','T'+t.id+' · '+t.title+' · '+(labels[t.status]||t.status));for(const v of s.versions.filter(v=>v.task_id===t.id)){
+ list('#tasks',s.tasks,t=>{const n=el('article','T'+String(t.id).padStart(3,'0')+' · '+t.title+' · '+(labels[t.status]||t.status));for(const v of s.versions.filter(v=>v.task_id===t.id)){
  const p=el('div','v'+v.version+' ');for(const f of v.files){const a=el('a',f.name);a.href=url(f.href);p.append(a)}n.append(p)}return n});
- list('#todos',s.todos,t=>{const n=el('article','#'+t.id+' '+t.title+' · '+new Date(t.due_at*1000).toLocaleString()+' · '+(labels[t.status]||t.status));
+ list('#todos',s.todos,t=>{const n=el('article','#'+t.id+' '+t.title+' · '+(t.status==='pending_confirmation'?'':new Date(t.due_at*1000).toLocaleString())+' · '+(labels[t.status]||t.status));
  if(['open','pending_confirmation'].includes(t.status))for(const [text,action] of [['完成','ok'],['顺延 2 小时','+2h']])n.append(button(text,()=>act('/api/todos/'+t.id+'/action',{action})));return n});
  const issues=s.deliveries.filter(d=>d.status!=='sent');$('#alerts').hidden=!issues.length;
- list('#issues',issues,d=>{const n=el('article',d.status+' · '+d.text_body);n.append(button('补发',()=>act('/api/deliveries/'+encodeURIComponent(d.dedupe_key)+'/retry',{})));return n});
+ list('#issues',issues,d=>{const names=JSON.parse(d.files_json).map(f=>f.name).join('、');
+ const n=el('article',[d.status==='unknown'?'收件状态未知':'投递失败',d.chat_key,names,new Date(d.updated_at*1000).toLocaleString(),d.text_body].filter(Boolean).join(' · '));
+ for(const [action,label] of [['retry','重新补发'],['dismiss','已收到/忽略']])n.append(button(label,()=>act('/api/deliveries/'+encodeURIComponent(d.dedupe_key)+'/'+action,{})));return n});
  list('#replies',s.deliveries.filter(d=>d.status==='sent'),d=>el('article',d.text_body));
  const menu=$('select'),prev=menu.value;menu.replaceChildren(...Object.entries(s.keys).map(([k,v])=>new Option(k+' · '+v,k)));if(prev)menu.value=prev
  }catch(e){$('#notice').textContent=e.message}}
-const file=$('input[type=file]');$('#drop').ondragover=e=>e.preventDefault();$('#drop').ondrop=e=>{e.preventDefault();file.files=e.dataTransfer.files};
-$('#ask').onsubmit=async e=>{e.preventDefault();const data=new FormData();data.set('text',$('textarea').value);for(const f of file.files)data.append('file',f);
- e.submitter.disabled=true;try{if(await act('/api/ask',data))e.target.reset()}finally{e.submitter.disabled=false}};
+const file=$('input[type=file]'), drop=$('#drop'), selected=[];
+function showFiles(){$('#files').replaceChildren(...selected.map((f,i)=>{const row=el('div',f.name);const remove=button('移除',()=>{selected.splice(i,1);showFiles()});remove.type='button';row.append(remove);return row}))}
+file.onchange=()=>{selected.push(...file.files);file.value='';showFiles()};
+drop.ondragover=e=>{e.preventDefault();drop.classList.add('active')};
+drop.ondragleave=()=>drop.classList.remove('active');
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('active');selected.push(...e.dataTransfer.files);showFiles()};
+const submit=$('#ask .primary');
+$('textarea').onkeydown=e=>{if(e.ctrlKey&&e.key==='Enter'&&!submit.disabled){e.preventDefault();$('#ask').requestSubmit(submit)}};
+$('#ask').onsubmit=async e=>{e.preventDefault();if(submit.disabled)return;const data=new FormData();data.set('text',$('textarea').value);for(const f of selected)data.append('file',f);
+ submit.disabled=true;try{if(await act('/api/ask',data)){e.target.reset();selected.length=0;showFiles()}}finally{submit.disabled=false}};
 $('#keys').onsubmit=async e=>{e.preventDefault();const input=$('input[type=password]');if(await act('/api/config/keys',{provider:$('select').value,key:input.value,test:e.submitter.value==='test'}))input.value=''};
 refresh();setInterval(refresh,3500);
 </script></html>

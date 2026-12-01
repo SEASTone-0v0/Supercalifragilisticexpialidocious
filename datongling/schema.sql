@@ -46,3 +46,36 @@ CREATE TRIGGER IF NOT EXISTS tasks_au AFTER UPDATE OF title,summary_capsule ON t
  INSERT INTO tasks_fts(tasks_fts,rowid,title,summary_capsule) VALUES('delete',old.id,old.title,old.summary_capsule);
  INSERT INTO tasks_fts(rowid,title,summary_capsule) VALUES(new.id,new.title,new.summary_capsule);
 END;
+
+    CREATE TRIGGER IF NOT EXISTS reminder_INSERT AFTER INSERT ON deliveries
+    WHEN new.status='pending' AND new.dedupe_key GLOB 'rem:todo*' AND NOT EXISTS (
+        SELECT 1 FROM todos WHERE chat_key=new.chat_key AND status='open'
+        AND new.dedupe_key GLOB printf('rem:todo%d:seq%d:stage*',id,seq))
+    BEGIN
+        UPDATE deliveries SET status='failed' WHERE dedupe_key=new.dedupe_key;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS reminder_UPDATE AFTER UPDATE OF status ON deliveries
+    WHEN new.status='pending' AND new.dedupe_key GLOB 'rem:todo*' AND NOT EXISTS (
+        SELECT 1 FROM todos WHERE chat_key=new.chat_key AND status='open'
+        AND new.dedupe_key GLOB printf('rem:todo%d:seq%d:stage*',id,seq))
+    BEGIN
+        UPDATE deliveries SET status='failed' WHERE dedupe_key=new.dedupe_key;
+    END;
+
+CREATE TRIGGER IF NOT EXISTS invalidate_todo_reminders AFTER UPDATE OF seq ON todos
+WHEN old.seq != new.seq BEGIN
+    UPDATE deliveries SET status='failed',updated_at=new.updated_at WHERE status='pending'
+      AND dedupe_key GLOB printf('rem:todo%d:seq%d:*',old.id,old.seq);
+END;
+CREATE TRIGGER IF NOT EXISTS set_todo_uid AFTER INSERT ON todos WHEN new.uid='' BEGIN
+    UPDATE todos SET uid=printf('todo-%d@datongling.local',new.id) WHERE id=new.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS revision_publication AFTER UPDATE OF staging_dir ON task_revisions
+WHEN new.staging_dir IS NOT old.staging_dir BEGIN
+    UPDATE tasks SET status=CASE WHEN new.staging_dir IS NULL THEN 'done' ELSE 'publishing' END
+      WHERE id=new.task_id;
+    UPDATE deliveries SET status=CASE WHEN new.staging_dir IS NULL THEN 'pending' ELSE 'publishing' END
+      WHERE dedupe_key=printf('revision:%d:%d',new.task_id,new.version);
+END;

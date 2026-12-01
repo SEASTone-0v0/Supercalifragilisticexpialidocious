@@ -1,39 +1,36 @@
-import errno
-import html
-import ipaddress
-import logging
-import os
-import re
-import socket
-import stat
-import tomllib
+import errno, html, ipaddress, logging, os
+import re, socket, tomllib
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
-ROOT = Path(__file__).resolve().parents[1]
+ASSETS = Path(__file__).with_name("assets")
+ROOT = ASSETS.resolve().parents[1]
 
 def safe_data_path(data_dir, target):
     root = Path(data_dir).resolve()
     path = (root / target).resolve()
     if not path.is_relative_to(root):
         raise ValueError("路径超出数据沙箱")
-    info = path.stat() if path.exists() else None
-    if info and stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+    if path.is_file() and path.stat().st_nlink > 1:
         raise ValueError("拒绝多重硬链接")
     if os.name == "nt" and any(":" in part or Path(part).is_reserved()
                                for part in path.relative_to(root).parts):
         raise ValueError("不支持设备路径或备用数据流")
     return path
 
+def is_loopback_host(host):
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host == "localhost"
+
 def is_sender_allowed(cfg, channel, sender_id):
     if channel in ("cli", "web"):
         return True
-    if channel not in ("qq", "wecom") or not sender_id:
-        return False
-    return str(sender_id) in map(str, cfg["whitelist"].get(channel + "_users", ()))
+    return channel in ("qq","wecom") and bool(sender_id) and str(sender_id) in map(str,cfg["whitelist"][channel+"_users"])
 
 def validate_external_url(url, *, addresses=False):
     parts = urlsplit(url)
@@ -51,7 +48,7 @@ def validate_external_url(url, *, addresses=False):
             raise ValueError("域名解析失败") from error
     for ip in ips:
         ip = getattr(ip, "ipv4_mapped", None) or ip
-        if not ip.is_global or ip.is_multicast:
+        if not ip.is_global or ip.is_multicast or ip in ipaddress.ip_network("64:ff9b::/96"):
             raise ValueError("拒绝非公网地址")
     if not ips:
         raise ValueError("域名无地址")
@@ -76,10 +73,10 @@ class SecretFilter(logging.Filter):
                                       "args": (), "exc_info": None, "exc_text": None, "stack_info": None})
 
 def load_config(home=None, *, data_dir=None, initialize=True):
-    home = Path(home or os.getenv('DATONGLING_HOME') or ROOT)
+    home = Path(home or os.getenv('DATONGLING_HOME') or (Path.cwd() if ROOT.name == 'site-packages' else ROOT))
     load_dotenv(home / ".env", override=False)
     path = home / "config.toml"
-    with (path if path.exists() else ROOT / "config.example.toml").open("rb") as stream:
+    with (path if path.exists() else ASSETS / "config.example.toml").open("rb") as stream:
         cfg = tomllib.load(stream)
     root = Path(data_dir or home / os.getenv("DATONGLING_DATA_DIR", "data")).resolve()
     cfg.update(data_dir=root, home=home)
@@ -105,8 +102,8 @@ def load_config(home=None, *, data_dir=None, initialize=True):
     return cfg
 
 def acquire_instance_lock(data_dir):
-    path = safe_data_path(data_dir, "run.lock")
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path = safe_data_path(data_dir,"run.lock")
+    path.parent.mkdir(parents=True,exist_ok=True)
     handle = path.open("a+b")
     try:
         handle.seek(0)

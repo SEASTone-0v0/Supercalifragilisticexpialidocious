@@ -1,8 +1,4 @@
-import asyncio
-import hmac
-import ipaddress
-import os
-import time
+import asyncio, hmac, os, time
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
@@ -12,7 +8,8 @@ import httpx
 from aiohttp import web
 from dotenv import set_key
 
-from .config import safe_data_path
+from .db import SQL
+from .config import ASSETS, safe_data_path, is_loopback_host
 from .exporter import artifact_links, calendar_bytes
 from .ingest import store_attachment
 from .schemas import InboundEnvelope
@@ -23,11 +20,7 @@ def create_app(inbox):
     root, settings = cfg["data_dir"], cfg["web"]
     token = os.getenv(settings["token_env"],"").strip()
     calendar = os.getenv(settings.get("calendar_token_env","CALENDAR_TOKEN"),"").strip()
-    host = settings["host"]
-    try:
-        local = ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        local = host == "localhost"
+    local = is_loopback_host(host := settings["host"])
     if not local and not token:
         raise ValueError("非环回工作台需要 WEB_TOKEN")
     zone = ZoneInfo(cfg["app"]["timezone"])
@@ -50,7 +43,7 @@ def create_app(inbox):
     routes = web.RouteTableDef()
     @routes.get("/")
     async def index(req):
-        return web.FileResponse(Path(__file__).with_name("assets")/"workbench.html",headers={"Referrer-Policy":"no-referrer"})
+        return web.FileResponse(ASSETS/"workbench.html",headers={"Referrer-Policy":"no-referrer"})
     @routes.get("/api/state")
     async def state(req):
         def rows(sql):
@@ -60,8 +53,7 @@ def create_app(inbox):
             v["files"] = artifact_links(root,v.pop("artifacts_json"))
         return web.json_response(dict(tasks=rows("SELECT id,title,status FROM tasks ORDER BY id DESC"),versions=versions,
             todos=rows("SELECT id,title,status,due_at FROM todos ORDER BY due_at"),
-            deliveries=rows("""SELECT dedupe_key,status,text_body FROM deliveries WHERE status IN ('unknown','failed')
-                OR (chat_key IN ('web:local','cli:local') AND status='sent') ORDER BY updated_at DESC"""),
+            deliveries=rows(SQL["workbench_deliveries"]),
             keys={p:"已配置 ••••" if os.getenv(v["api_key_env"]) else "未配置" for p,v in providers.items()}))
     @routes.post("/api/ask")
     async def ask(req):
@@ -98,11 +90,15 @@ def create_app(inbox):
         if not db.requeue_unknown(req.match_info["key"],manual=True):
             raise web.HTTPConflict(text="该投递已失效或正在处理")
         return web.json_response({"result":"已加入补发队列"})
+    @routes.post("/api/deliveries/{key}/dismiss")
+    async def dismiss(req):
+        if not db.one(SQL["dismiss_delivery"],(int(time.time()),req.match_info["key"]),write=True):
+            raise web.HTTPConflict(text="该投递已处理")
+        return web.json_response({"result":"已忽略"})
     @routes.post("/api/config/keys")
     async def keys(req):
         data = await req.json()
-        provider = providers[data["provider"]]
-        name = provider["api_key_env"]
+        name = (provider := providers[data["provider"]])["api_key_env"]
         value = data.get("key") or os.getenv(name,"")
         if not value or not value.isascii() or any(c.isspace() or not c.isprintable() for c in value):
             raise ValueError()

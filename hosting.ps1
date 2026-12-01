@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][ValidateSet('Install','Uninstall')] [string]$Mode, [switch]$DryRun)
+﻿param([Parameter(Mandatory)][ValidateSet('Install','Uninstall')] [string]$Mode, [switch]$DryRun)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 Set-Location -LiteralPath $PSScriptRoot
@@ -23,15 +23,16 @@ if ($DryRun) {
 }
 $existing = Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction SilentlyContinue
 if ($existing -and $existing.Principal.UserId -notin @($account, [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)) {
-    throw 'A task with this name belongs to a different account.'
+    throw '同名计划任务属于其他账户。'
 }
 if ($Mode -eq 'Uninstall') {
+    Write-Host "正在停止服务并移除当前账户的登录任务…"
     if (Test-Path -LiteralPath $python) {
         & $python -m datongling bg stop
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
-    } elseif ($existing -and $existing.State -eq 'Running') { throw 'Restore the venv to stop this instance safely.' }
+    } elseif ($existing -and $existing.State -eq 'Running') { throw '请先恢复虚拟环境，以便正常停止服务。' }
     if ($existing) { Unregister-ScheduledTask -TaskName $name -TaskPath '\' -Confirm:$false }
-    Write-Output "Data preserved. Environment: $env:UV_PROJECT_ENVIRONMENT"
+    Write-Output "已保留数据与环境 $env:UV_PROJECT_ENVIRONMENT"
     exit 0
 }
 $uv = Get-Command uv.exe -ErrorAction SilentlyContinue
@@ -41,12 +42,24 @@ if (!$uv) {
     $env:Path = (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links') + ';' + $env:Path
     $uv = Get-Command uv.exe
 }
+Write-Host "正在同步依赖并初始化配置…"
 & $uv.Source sync --frozen
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 foreach ($pair in @(@('config.example.toml','config.toml'), @('.env.example','.env'))) {
     if (!(Test-Path -LiteralPath $pair[1])) { Copy-Item -LiteralPath $pair[0] -Destination $pair[1] }
 }
+Write-Host "正在运行离线体检…"
 & $python -m datongling check
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
+Write-Host "正在注册并启动登录任务…"
 Register-ScheduledTask -TaskName $name -TaskPath '\' -InputObject $task -Force | Out-Null
 Start-ScheduledTask -TaskName $name -TaskPath '\'
+$deadline = (Get-Date).AddSeconds(20)
+do {
+    & $python -m datongling bg status | Out-Null
+    if ($LASTEXITCODE -eq 0) { break }
+    Start-Sleep -Milliseconds 300
+} while ((Get-Date) -lt $deadline)
+if ($LASTEXITCODE) { throw '工作台未能启动，请查看 data/logs/app.log。' }
+Write-Host "正在打开工作台…"
+Start-Process "http://127.0.0.1:18765"

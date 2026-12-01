@@ -50,7 +50,7 @@ def test_check(sandbox):
 def test_engineering_limits():
     modules = sorted((ROOT / "datongling").glob("*.py"))
     assert len(modules) == 13
-    assert sum(len(p.read_bytes().splitlines()) for p in modules) <= 2400
+    assert sum(len(p.read_bytes().splitlines()) for p in modules) <= 2360
     assert len((ROOT / "README.md").read_bytes().splitlines()) <= 35
     assert not (ROOT / "data").exists() and not (ROOT / ".venv").exists()
     names = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")
@@ -162,7 +162,7 @@ async def test_migrate_data_only(sandbox, monkeypatch):
     for key in ("DEEPSEEK_API_KEY", "KIMI_API_KEY"):
         monkeypatch.setenv(key,"offline")
     def model(request):
-        prompt = json.loads(request.content)["messages"][1]["content"][0]["text"]
+        prompt = json.loads(request.content)["messages"][1]["content"]
         if "返回完整新版蓝图" in prompt:
             prior = json.loads(prompt.split("上版资料：\n")[1].splitlines()[1])
             prior["tabs"][0]["rows"][0][1] += 10

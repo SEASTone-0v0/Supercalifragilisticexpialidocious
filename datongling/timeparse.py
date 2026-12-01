@@ -1,11 +1,8 @@
-import calendar
-import json
-import re
+import calendar, json, re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-
-
+from .db import SQL
 from .schemas import QuickCommandOutcome
 
 WEEK = "一二三四五六日"
@@ -59,6 +56,10 @@ def _rule(s, base):
     elif m := re.match(r"^(本|这|下)?(?:周|星期|礼拜)([一二三四五六日天])", s):
         delta = WEEK.index(m[2].replace("天","日")) - day.weekday()
         day += timedelta(days=delta % 7 if not m[1] else delta + 7*(m[1] == "下"))
+    elif m := re.match(r"^(今年|明年)?(\d{1,2})月(\d{1,2})[日号]?",s):
+        month_day = int(m[2]),int(m[3])
+        year = day.year + (m[1]=="明年" or not m[1] and month_day < (day.month,day.day))
+        day = day.replace(year=year,month=month_day[0],day=month_day[1])
     elif m := re.match(rf"^(本月|这个月|下个月|下月|本月底|月底)(?:({NUM})[号日]|底)?", s):
         month = day.month - 1 + int(m[1].startswith("下"))
         year, month = day.year + month // 12, month % 12 + 1
@@ -71,6 +72,10 @@ def _rule(s, base):
             return DueTime(day, True, 1)
     if s.endswith("下班前") and s.removesuffix("下班前") in ("", "晚上", "下午"):
         return DueTime(day.replace(hour=18), False, .9)
+    periods = {"早上":(9,30),"上午":(9,30),"中午":(12,0),"下午":(15,0),"晚上":(20,0)}
+    if s in periods:
+        h, minute = periods[s]
+        return DueTime(day.replace(hour=h,minute=minute),False,.9)
     clock = re.fullmatch(rf"(早上|上午|下午|晚上|中午|凌晨)?({NUM})(?:[:：](\d{{2}})|[点时](半|一刻|三刻|{NUM}分?)?)", s)
     if clock:
         period, h, minutes, suffix = clock.groups()
@@ -78,6 +83,7 @@ def _rule(s, base):
         if period in ("下午","晚上","中午") and h < 12 and (period != "中午" or h < 6):
             h += 12
         if period in ("凌晨","晚上") and clock[2] in ("12","十二"):
+            day += timedelta(days=period == "晚上")
             h = 0
         fractions = {"半":30,"一刻":15,"三刻":45}
         minute = fractions[suffix] if suffix in fractions else number((suffix or minutes or "0").rstrip("分"))
@@ -86,7 +92,7 @@ def _rule(s, base):
 def parse_time(expr, base_dt, tz_name, *, fallback=True):
     base = local(base_dt, tz_name)
     s = re.sub(r"\s+", "", expr)
-    if not s or s in ("抽空","过几天","有空","改天","晚点"):
+    if not s or re.fullmatch(r"[+-]?\d*\.\d+",s) or s in ("抽空","过几天","有空","改天","晚点"):
         return DueTime()
     try:
         result = _rule(s, base)
@@ -95,7 +101,7 @@ def parse_time(expr, base_dt, tz_name, *, fallback=True):
         import dateparser
         dt = dateparser.parse(expr, languages=["zh"], settings={"RELATIVE_BASE": base.replace(tzinfo=None),
                               "TIMEZONE":tz_name, "PREFER_DATES_FROM":"future"})
-        if dt:
+        if dt and base-timedelta(days=1) <= local(dt,tz_name) <= base+timedelta(days=400):
             all_day = not re.search(r"[:：点时分秒]", s)
             dt = local(dt, tz_name)
             return DueTime(dt.replace(hour=0, minute=0, second=0) if all_day else dt, all_day, .7)
@@ -105,9 +111,7 @@ def parse_time(expr, base_dt, tz_name, *, fallback=True):
 
 def reconcile_due_time(draft, base_dt, tz_name):
     rule = parse_time(draft.raw_time_expr, base_dt, tz_name)
-    if rule.due or not draft.due_iso:
-        return rule
-    return DueTime(local(draft.due_iso, tz_name), draft.all_day, min(.5, draft.confidence))
+    return rule if rule.due or not draft.due_iso else DueTime(local(draft.due_iso,tz_name),draft.all_day,min(.5,draft.confidence))
 
 def try_handle_quick_command(db, cfg, chat_key, text, now_dt):
     text = text.strip()
@@ -117,12 +121,11 @@ def try_handle_quick_command(db, cfg, chat_key, text, now_dt):
         bounds = (int(start.timestamp()), int((start+timedelta(days=1)).timestamp()))
         today = text == "今天"
         clause = " AND due_at>=? AND due_at<?" if today else ""
-        rows = db.rows("SELECT * FROM todos WHERE chat_key=? AND status='open'"+clause+" ORDER BY due_at,id",
+        rows = db.rows("SELECT * FROM todos WHERE chat_key=? AND status IN ('open','pending_confirmation')"+clause+" ORDER BY due_at,id",
                        (chat_key,*bounds) if today else (chat_key,))
-        lines = [f"[#{r['id']}] {r['title']}" for r in rows]
+        lines = [f"[#{r['id']}] {r['title']}" + (' [待确认时间]' if r['status']=='pending_confirmation' else '') for r in rows]
         if today:
-            for r in db.rows("""SELECT artifacts_json FROM task_revisions r JOIN tasks t ON t.id=r.task_id
-                    WHERE chat_key=? AND r.created_at>=? AND r.created_at<? ORDER BY r.id""", (chat_key,*bounds)):
+            for r in db.rows(SQL["daily_artifacts"], (chat_key,*bounds)):
                 lines.extend(a["name"] for a in json.loads(r[0]))
         return QuickCommandOutcome(handled=True, reply_text=text+"："+("\n".join(lines) or "暂无记录"))
     match = re.fullmatch(r"#(\d+)\s+(.+)", text) or re.fullmatch(r"(完成|取消|推迟)\s+#(\d+)(?:\s+(.+))?", text)
@@ -137,6 +140,8 @@ def try_handle_quick_command(db, cfg, chat_key, text, now_dt):
     status = {"ok":"done","完成":"done","取消":"cancelled"}.get((action or "").lower(), "open")
     parsed = parse_time(action or "", now, cfg["app"]["timezone"], fallback=False) if status == "open" else None
     if parsed and not parsed.due:
+        if text.startswith("#") and not db.get_todo(chat_key,int(ident)):
+            return QuickCommandOutcome(handled=False)
         return QuickCommandOutcome(handled=True, reply_text="请补充明确的改期时间")
     row = db.update_todo(chat_key, int(ident), status, int(now.timestamp()), parsed, action, now)
     label = {"open":"已改期","done":"✅ 已完成","cancelled":"已取消"}[status]

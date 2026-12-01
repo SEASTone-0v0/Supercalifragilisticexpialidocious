@@ -1,9 +1,24 @@
-import asyncio
-import json
-import time
+import asyncio, json, logging, time
 from collections import defaultdict
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
+
+from .db import SQL
+
+def guarded_loop(step):
+    async def run(*args):
+        while True:
+            try:
+                await step(*args)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logging.getLogger("datongling").exception("后台循环暂时失败")
+                await asyncio.sleep(2)
+    return run
+
+class DeliveryRejected(RuntimeError):
+    pass
 
 class AmbiguousDeliveryError(Exception):
     """The peer may already have accepted part or all of this delivery."""
@@ -19,10 +34,8 @@ class Scheduler:
         self.last_tick = now
         dt = datetime.fromtimestamp(now, self.zone)
         with self.db.batch() as db:
-            db.one("""UPDATE tasks SET status='cancelled',updated_at=?
-                WHERE status='waiting_user' AND expires_at<=?""", (now, now),write=True)
-            for r in db.rows("""SELECT * FROM todos WHERE status='open' AND all_day=0 AND
-                    remind_at<=? AND notified_stage<4""", (now,)):
+            db.one(SQL["expire_waiting"], (now, now),write=True)
+            for r in db.rows(SQL["ready_reminders"], (now,)):
                 age = now - r["due_at"]
                 stage = 4 if age > 7200 else 3 if age >= 1800 and r["priority"] == "high" else 2 if age >= 0 else 1
                 if stage < r["notified_stage"]:
@@ -51,15 +64,13 @@ class Scheduler:
         lo, hi, end = (int((midnight+timedelta(days=i)).timestamp()) for i in range(3))
         evening = kind == "evening"
         groups = defaultdict(list)
-        for r in db.rows("""SELECT * FROM todos WHERE (status='open' AND due_at<?)
-                OR (status='done' AND completed_at>=? AND completed_at<?) ORDER BY due_at,id""", (end,lo,hi)):
-            label = ("已完成" if r["status"]=="done" else "明日" if r["due_at"]>=hi else
+        for r in db.rows(SQL["briefing_todos"], (end,lo,hi)):
+            label = ("[待确认时间]" if r["status"]=="pending_confirmation" else "已完成" if r["status"]=="done" else "明日" if r["due_at"]>=hi else
                      "逾期" if r["due_at"]<(lo if r["all_day"] else dt.timestamp()) else "今日")
-            if evening or label in ("今日","逾期"):
+            if evening or label in ("今日","逾期","[待确认时间]"):
                 groups[r["chat_key"]].append(f"{label} #{r['id']} {r['title']}")
         if evening:
-            for r in db.rows("""SELECT t.chat_key,t.title,r.artifacts_json FROM task_revisions r JOIN tasks t
-                    ON t.id=r.task_id WHERE r.created_at>=? AND r.created_at<? AND r.staging_dir IS NULL""",(lo,hi)):
+            for r in db.rows(SQL["briefing_artifacts"],(lo,hi)):
                 groups[r[0]].extend(["办结 "+r[1], *(a["name"] for a in json.loads(r[2]))])
         for chat, items in groups.items():
             if evening and all(item.startswith("明日 #") for item in items):
@@ -81,7 +92,7 @@ class Scheduler:
                     raise ConnectionError("渠道未连接")
                 async with asyncio.timeout(45):
                     receipt = await self.adapters[channel].send(row)
-        except ConnectionError:
+        except (ConnectionError,DeliveryRejected):
             outcome = "retry"
         except (FileNotFoundError, ValueError):
             outcome = "failed"
@@ -93,14 +104,14 @@ class Scheduler:
                     db.record_reply(row["task_id"],str(msg))
         return True
 
+    @guarded_loop
     async def run(self):
-        while True:
-            self.tick()
-            await asyncio.sleep(30)
+        self.tick()
+        await asyncio.sleep(30)
 
+    @guarded_loop
     async def outbox(self):
-        while True:
-            if self.now()-self.last_tick >= 30:
-                self.tick()
-            if not await self.deliver():
-                await asyncio.sleep(1)
+        if self.now()-self.last_tick >= 30:
+            self.tick()
+        if not await self.deliver():
+            await asyncio.sleep(1)

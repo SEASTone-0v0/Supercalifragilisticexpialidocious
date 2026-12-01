@@ -36,6 +36,7 @@ api_key_env = "OPENAI_API_KEY"
 request_seconds = 60
 transfer_seconds = 45
 
+# 群聊需同时满足用户和群号白名单。
 [whitelist]
 qq_users = []
 qq_groups = []

@@ -1,20 +1,18 @@
-import argparse
-import asyncio
-import logging
-import os
-import sys
-import socket
-import time
-from datetime import datetime
+import re, argparse, asyncio, logging, os, sys
+import json, socket, subprocess, time
+from datetime import datetime, time as clock_time
 from importlib.metadata import requires, version
 from pathlib import Path
 from uuid import uuid4
 
+from .config import safe_data_path, load_config, acquire_instance_lock
+from .db import Database
+
 def serve(inbox):
     from aiohttp import web
     from .engine import Engine
-    from .exporter import ProjectionDebouncer
-    from .scheduler import Scheduler
+    from .exporter import ProjectionDebouncer, atomic_write
+    from .scheduler import Scheduler, guarded_loop
     from .web_local import create_app
     cfg, db = inbox.cfg, inbox.db
     app = create_app(inbox)
@@ -26,13 +24,9 @@ def serve(inbox):
             adapters = {name: cls(inbox) for name, section, cls in (("qq","onebot",OneBot),("wecom","wecom",WeCom))
                         if cfg[section]["enabled"]}
         sched, views = Scheduler(db,cfg,adapters), ProjectionDebouncer(db,cfg)
+        @guarded_loop
         async def work():
-            while True:
-                try:
-                    if await engine.run_once():
-                        continue
-                except Exception:
-                    logging.getLogger("datongling").exception("任务执行失败")
+            if not await engine.run_once():
                 await asyncio.sleep(1)
         db.recover_deliveries()
         await views.flush()
@@ -45,8 +39,6 @@ def serve(inbox):
                     job.cancel()
         await views.flush()
     async def control(app):
-        from .exporter import atomic_write
-        from .config import safe_data_path
         path = safe_data_path(cfg["data_dir"], "run.control")
         key = uuid4().hex
         prefix = f"{key} {cfg['data_dir'].as_uri()}"
@@ -87,20 +79,16 @@ async def ask(inbox, args):
     if hasattr(result,"reply_text"):
         print(result.reply_text)
         return
-    group = inbox.groups[("cli","cli:local")]
-    group.timer.cancel()
-    inbox._flush(("cli","cli:local"),group)
+    key = ("cli","cli:local")
+    inbox._flush(key,inbox.groups[key])
     await Engine(inbox.db,inbox.cfg).run_once(result)
     row = inbox.db.one("""SELECT text_body,files_json FROM deliveries WHERE task_id=(
         SELECT task_id FROM messages WHERE channel='cli' AND msg_id=?) ORDER BY rowid DESC LIMIT 1""",(env.msg_id,))
     if row:
-        import json
         print(row[0],*(str(inbox.cfg["data_dir"]/a["rel_path"]) for a in json.loads(row[1])),sep="\n")
 
 def background(cfg, action):
-    import subprocess
     root = cfg["data_dir"]
-    from .config import safe_data_path
     endpoint = safe_data_path(root, "run.control")
     def request(command):
         try:
@@ -116,10 +104,8 @@ def background(cfg, action):
         print(f"运行中 PID {running}" if running else "未运行")
         return int(not running)
     if action == "stop":
-        from .config import acquire_instance_lock
         if not (root/"run.lock").exists():
             return 0
-        acknowledged = False
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             try:
@@ -127,7 +113,7 @@ def background(cfg, action):
                     print("已停止")
                     return 0
             except BlockingIOError:
-                acknowledged = acknowledged or request("stop")
+                request("stop")
                 time.sleep(.1)
         return 1
     python = Path(sys.executable)
@@ -148,7 +134,6 @@ def background(cfg, action):
 
 def check():
     from tempfile import TemporaryDirectory
-    import re
     def verify(condition, label):
         if not condition:
             raise ValueError(label)
@@ -157,7 +142,6 @@ def check():
         root = Path(folder)
         try:
             section = "配置文件"
-            from .config import load_config
             cfg = load_config(data_dir=root, initialize=False)
             from dotenv.parser import parse_stream
             env_file = cfg["home"]/".env"
@@ -166,12 +150,10 @@ def check():
                     verify(all(not item.error for item in parse_stream(stream)), ".env 语法")
             for name in ("artifacts", "journals"):
                 (root/name).mkdir()
-            section = "依赖"
             deps = [re.match(r"[\w.-]+", dep)[0] for dep in requires("datongling")]
             verify(sys.version_info[:2] == (3,12), f"Python {sys.version.split()[0]}")
             print("依赖", " ".join(f"{d}={version(d)}" for d in deps))
             section = "数据库与租约"
-            from .db import Database
             db = Database(root/"assistant.db")
             ident = db.create_task("check", "probe", "qa")
             verify(db.one("PRAGMA journal_mode")[0] == "wal" and
@@ -187,7 +169,6 @@ def check():
                 publish()
             verify(all((root/f["rel_path"]).is_file() for f in files) and FONT.is_file(),
                    "随包中文字体 / " + " ".join(ir.formats))
-            section = "三视图投影"
             from .exporter import refresh_views
             refresh_views(db,cfg)
             verify(any((root/"journals").glob("*.md")) and all((root/p).stat().st_size for p in
@@ -197,7 +178,6 @@ def check():
             from types import SimpleNamespace
             create_app(SimpleNamespace(cfg=cfg, db=db))
             providers = cfg["providers"]
-            from datetime import time as clock_time
             for field in ("morning","evening"):
                 clock_time.fromisoformat(cfg["briefing"][field])
             routes = ("fast_extract","multimodal_long","doc_writer","heavy_ace")
@@ -211,8 +191,8 @@ def check():
             verify(0 < cfg["web"]["port"] <= 65535 and all(chain and all(
                 item.partition("/")[0] in providers and item.partition("/")[2] for item in chain)
                 for chain in (cfg["routes"][k] for k in routes)), "config.toml / .env")
-            for name in ("kimi", "deepseek", "gemini", "gpt"):
-                print(name, "已配置" if os.getenv(providers[name]["api_key_env"]) else "未配置")
+            for name, provider in providers.items():
+                print(name, "已配置" if os.getenv(provider["api_key_env"]) else "未配置")
         except Exception as exc:
             print("失败", section, type(exc).__name__)
             return 1
@@ -232,12 +212,10 @@ def main():
     args = parser.parse_args()
     if args.cmd == "check":
         return check()
-    from .config import acquire_instance_lock, load_config
     if args.cmd == "bg":
         return background(load_config(initialize=False), args.action)
     cfg = load_config()
     def open_inbox():
-        from .db import Database
         from .ingest import Inbox
         return Inbox(Database(cfg["data_dir"]/"assistant.db"),cfg)
     if args.cmd == "serve":
@@ -247,17 +225,17 @@ def main():
             logging.getLogger("datongling").error(str(exc))
             print(str(exc), file=sys.stderr)
             return 3
-        with lock:
-            try:
+        try:
+            with lock:
                 serve(open_inbox())
-            except Exception:
-                logging.getLogger("datongling").exception("服务启动或运行失败")
-                raise
+        except Exception:
+            logging.getLogger("datongling").exception("服务启动或运行失败")
+            raise
         return 0
     from .exporter import refresh_views
     inbox = open_inbox()
     if args.cmd=="rebuild":
-        refresh_views(inbox.db,cfg)
+        refresh_views(inbox.db,cfg,rebuild=True)
     elif args.cmd=="todo":
         from .timeparse import try_handle_quick_command
         from zoneinfo import ZoneInfo

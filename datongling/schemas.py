@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 class Contract(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
 
 class AttachmentRef(Contract):
     name: str
@@ -23,12 +23,6 @@ class InboundEnvelope(Contract):
     attachments: list[AttachmentRef] = []
     created_at: int
 
-class SummaryCapsule(Contract):
-    goal: str = ""
-    decisions: list[str] = []
-    key_facts: list[str] = []
-    open_items: list[str] = []
-
 class TodoDraft(Contract):
     title: str
     raw_time_expr: str = ""
@@ -44,6 +38,10 @@ class DocBlock(Contract):
     bold: bool = False
     items: list[str] = []
 
+def check_width(rows,width):
+    if any(len(row) != width for row in rows):
+        raise ValueError("表格行宽必须与列数一致")
+
 class DocTable(Contract):
     kind: Literal["table"] = "table"
     headers: list[str] = Field(min_length=1)
@@ -51,8 +49,7 @@ class DocTable(Contract):
 
     @model_validator(mode="after")
     def validate_grid(self):
-        if any(len(row) != len(self.headers) for row in self.rows):
-            raise ValueError("表格行宽必须与表头一致")
+        check_width(self.rows,len(self.headers))
         return self
 
 class DocIR(Contract):
@@ -73,8 +70,7 @@ class SheetTab(Contract):
 
     @model_validator(mode="after")
     def validate_grid(self):
-        if any(len(row) != len(self.columns) for row in self.rows):
-            raise ValueError("行宽必须与列数一致")
+        check_width(self.rows,len(self.columns))
         if set(self.sum_columns) - {c.name for c in self.columns if c.type in ("number", "money")}:
             raise ValueError("汇总列必须是已声明的数值列")
         for row in self.rows:

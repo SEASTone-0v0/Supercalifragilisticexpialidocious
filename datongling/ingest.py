@@ -1,11 +1,6 @@
-import asyncio
-import base64
-import hashlib
-import io
-import json
-import os
-import re
-import time
+import asyncio, base64, hashlib, io, json
+import os, re, time
+from contextlib import aclosing, asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -15,22 +10,33 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from .db import SQL
 from .config import is_sender_allowed, safe_data_path, validate_external_url, wrap_untrusted
 from .exporter import refresh_views
 from .schemas import AttachmentRef
 from .timeparse import try_handle_quick_command
 
+@asynccontextmanager
 async def public_stream(client, url):
     target = httpx.URL(url)
-    ips = await asyncio.to_thread(validate_external_url,str(target),addresses=True)
-    return client.stream("GET",target.copy_with(host=ips[0]),
-        headers={"Host":target.netloc.decode(),"Accept-Encoding":"identity"},extensions={"sni_hostname":target.raw_host.decode()})
+    ips = list(dict.fromkeys(await asyncio.to_thread(validate_external_url,str(target),addresses=True)))
+    for ip in ips:
+        req = client.build_request("GET",target.copy_with(host=ip),headers={"Host":target.netloc.decode(),
+            "Accept-Encoding":"identity"},extensions={"sni_hostname":target.raw_host.decode()})
+        try:
+            response = await client.send(req,stream=True)
+            break
+        except (httpx.ConnectError,httpx.ConnectTimeout):
+            if ip == ips[-1]:
+                raise
+    async with aclosing(response):
+        yield response
 
 async def fetch_article(url, transport=None):
     async with asyncio.timeout(15):
         for _ in range(6):
             async with httpx.AsyncClient(transport=transport,trust_env=False) as client:
-                async with await public_stream(client,url) as res:
+                async with public_stream(client,url) as res:
                     if res.has_redirect_location:
                         url = urljoin(url,res.headers["location"])
                         continue
@@ -46,6 +52,17 @@ async def fetch_article(url, transport=None):
                     article = await asyncio.to_thread(trafilatura.extract, bytes(body))
                     return wrap_untrusted(url, article or "")
     raise ValueError("网页重定向超过五跳")
+
+def file_hash(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream,"sha256").hexdigest()
+
+@contextmanager
+def attachment_scope(env,name):
+    try:
+        yield
+    except Exception as exc:
+        env.raw_text += "\n" + wrap_untrusted(name,f"【附件未读取: {type(exc).__name__}】")
 
 async def file_chunks(path):
     with path.open("rb") as stream:
@@ -69,12 +86,10 @@ async def store_attachment(root, name, chunks, created_at):
                     out.write(chunk)
             sha = digest.hexdigest()
             path = safe_data_path(root, folder / (sha[:32] + ext))
-            if path.exists():
-                with path.open("rb") as old:
-                    if hashlib.file_digest(old,"sha256").hexdigest() != sha:
-                        raise ValueError("收件缓存摘要冲突")
-            else:
-                os.replace(temp, path)
+            if not path.exists():
+                os.replace(temp,path)
+            elif file_hash(path) != sha:
+                raise ValueError("收件缓存摘要冲突")
             return AttachmentRef(name=name, rel_path=path.relative_to(root).as_posix(), sha256=sha)
     finally:
         temp.unlink(missing_ok=True)
@@ -119,11 +134,10 @@ def extract_attachment(root, ref):
     path = safe_data_path(root, ref.rel_path)
     texts, images, ext = [], [], path.suffix.lower()
     if ext == ".pdf":
-        import pymupdf as fitz
-        with fitz.open(path) as pdf:
+        import pymupdf
+        with pymupdf.open(path) as pdf:
             for page in pdf:
-                text = page.get_text()
-                texts.append(text)
+                texts.append(text := page.get_text())
                 if len(images) < 15 and len("".join(text.split())) < 30 and (page.get_image_info() or page.get_drawings()):
                     images.append(picture(page.get_pixmap(dpi=150).tobytes("png")))
     elif ext == ".docx":
@@ -162,8 +176,21 @@ def extract_attachment(root, ref):
             with io.BytesIO() as buf:
                 im.convert("RGB").save(buf, format="PNG")
                 images.append(picture(buf.getvalue()))
+    elif ext == ".pptx":
+        from zipfile import ZipFile
+        from xml.etree import ElementTree
+        with ZipFile(path) as archive:
+            slides = sorted((int(m[1]),p) for p in archive.namelist() if (m := re.fullmatch(r"ppt/slides/slide(\d+)\.xml",p)))
+            for _, slide in slides:
+                texts.extend(t.text or "" for t in ElementTree.fromstring(archive.read(slide)).iter("{http://schemas.openxmlformats.org/drawingml/2006/main}t"))
+    elif ext in (".txt",".md",".csv",".tsv",".json",".log",".xml",".html",".yaml",".yml"):
+        raw = path.read_bytes()
+        try:
+            texts.append(raw.decode("utf-8-sig"))
+        except UnicodeDecodeError:
+            texts.append(raw.decode("gb18030",errors="replace"))
     else:
-        texts.append(path.read_text("utf-8"))
+        texts.append("【无法解析此附件格式，请提供文本或现代 Office 文件】")
     return wrap_untrusted(ref.name, "\n".join(texts)), images
 
 @dataclass
@@ -186,6 +213,7 @@ class Inbox:
         group.timer = asyncio.get_running_loop().call_at(end, self._flush, key, group)
 
     def _flush(self, key, group):
+        group.timer.cancel()
         self.groups.pop(key)
         self.db.one("UPDATE tasks SET status='queued' WHERE id=? AND status='collecting'", (group.task,), write=True)
         self.db.changed()
@@ -216,30 +244,30 @@ class Inbox:
             tx.one("UPDATE messages SET task_id=?,prepare_state=? WHERE channel=? AND chat_key=? AND msg_id=?",
                    (group.task,"pending" if preparing else "ready",*args), write=True)
         group.deadline = now+3.5
-        if preparing:
-            group.active += 1
+        group.active += int(preparing)
         self._arm(key, group)
         if preparing:
             try:
                 async with asyncio.timeout(45):
                     ready = await prepare(env) if prepare else env.model_copy(deep=True)
                     root = self.cfg["data_dir"]
-                    for i, ref in enumerate(ready.attachments):
-                        path = safe_data_path(root, ref.rel_path)
-                        if not path.is_relative_to(root / "inbox"):
-                            raise ValueError("入站附件必须位于 inbox")
-                        stored = await store_attachment(root,ref.name,file_chunks(path),dt)
-                        if ref.sha256 and ref.sha256 != stored.sha256:
-                            raise ValueError("附件哈希不匹配")
-                        ready.attachments[i] = stored.model_copy(update={"mime_type":ref.mime_type})
+                    incoming, ready.attachments = ready.attachments, []
+                    for ref in incoming:
+                        with attachment_scope(ready,ref.name):
+                            path = safe_data_path(root,ref.rel_path)
+                            if not path.is_relative_to(root/"inbox"):
+                                raise ValueError("入站附件必须位于 inbox")
+                            stored = await store_attachment(root,ref.name,file_chunks(path),dt)
+                            if ref.sha256 and ref.sha256 != stored.sha256:
+                                raise ValueError("附件哈希不匹配")
+                            ready.attachments.append(stored.model_copy(update={"mime_type":ref.mime_type}))
                     if forward_nodes:
                         material, anchor = await expand_forward(forward_nodes,get_forward_msg)
                         async def forwarded():
                             yield material.encode()
                         ready.attachments.append(await store_attachment(root,"转发.txt",forwarded(),dt))
                         ready.created_at = min(ready.created_at,anchor) if anchor is not None else ready.created_at
-                self.db.one("""UPDATE messages SET raw_text=?,attachments_json=?,created_at=?,prepare_state='ready' WHERE
-                    channel=? AND chat_key=? AND msg_id=?""", (ready.raw_text,json.dumps([a.model_dump() for a in
+                self.db.one(SQL["prepare_message"], (ready.raw_text,json.dumps([a.model_dump() for a in
                     ready.attachments]),ready.created_at,*args), write=True)
             except BaseException:
                 self.db.one("UPDATE messages SET prepare_state='failed' WHERE channel=? AND chat_key=? AND msg_id=?",

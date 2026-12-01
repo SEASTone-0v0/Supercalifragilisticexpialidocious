@@ -1,17 +1,14 @@
-import asyncio
-import hashlib
-import json
-import re
-import time
+import asyncio, json, re, time
 from contextlib import nullcontext
 from datetime import datetime
 from typing import Literal
 from zoneinfo import ZoneInfo
 
+from .db import SQL
 from .config import safe_data_path, wrap_untrusted
 from .exporter import refresh_views
-from .ingest import extract_attachment, fetch_article
-from .llm import Budget, BudgetExceeded, InvalidStructure, Router, compact
+from .ingest import extract_attachment, fetch_article, file_hash
+from .llm import Budget, BudgetExceeded, InvalidStructure, Router, compact, text_tokens
 from .schemas import AttachmentRef, Contract, DeliverableSpec, ExtractionResult, TodoDraft
 from .timeparse import build_14d_anchor_table, reconcile_due_time
 
@@ -31,10 +28,7 @@ def history(db, parent):
                  (parent["id"],parent["latest_ver"]))
     spec = compact(json.loads(row[0])) if row else "{}"
     capsule = compact(json.loads(parent["summary_capsule"]))
-    def tokens(text):
-        ascii_count = sum(map(str.isascii,text))
-        return len(text)-ascii_count+(ascii_count+3)//4
-    spec_size, capsule_size = tokens(spec), tokens(capsule)
+    spec_size, capsule_size = text_tokens(spec), text_tokens(capsule)
     if spec_size>1800 or capsule_size>600 or spec_size+capsule_size>1999:
         raise Clarify("上版蓝图超出历史上下文预算，请附上需要修改的表页或段落。")
     return capsule+"\n"+spec
@@ -49,10 +43,8 @@ class Engine:
         now = int(self.clock())
         published = await asyncio.to_thread(self._publish_pending)
         self.db.one("UPDATE tasks SET status='queued' WHERE status='collecting' AND expires_at<=?", (now,),write=True)
-        expired = self.db.one("""UPDATE tasks SET status='cancelled',updated_at=? WHERE
-            status='waiting_user' AND expires_at<=? RETURNING id""", (now,now), write=True)
-        if expired:
-            self.db.changed()
+        with self.db.batch() as db:
+            expired = db.one(SQL["expire_waiting"], (now,now), write=True)
         task = self.db.claim_task(now,task_id)
         if not task:
             if (expired or published) and not self.db.on_change:
@@ -76,8 +68,17 @@ class Engine:
         except asyncio.CancelledError:
             self.db.one("UPDATE tasks SET status='queued',lease_token=NULL,lease_until=0 WHERE id=? AND lease_token=?",(ident,token),write=True)
             raise
+        except ExceptionGroup as errors:
+            now = datetime.fromtimestamp(self.clock(),self.zone)
+            with self.db.batch() as db:
+                if not db.finish_task(ident,token,"failed",now.timestamp()):
+                    raise
+                key, cause = f"error:{ident}", errors.exceptions[0]
+                reason = str(cause) if isinstance(cause,(InvalidStructure,BudgetExceeded)) else "请检查材料和模型配置后重试"
+                message = f"⚠️ 任务 T{ident:03} 执行未成功：{reason}"
+                db.append_event("error",key,message,now,task_id=ident)
+                db.enqueue_delivery(key,task["chat_key"],message,task_id=ident)
         finally:
-            self.db.finish_task(ident,token,"failed",self.clock())
             if not self.db.on_change:
                 refresh_views(self.db,self.cfg,datetime.fromtimestamp(self.clock(),self.zone))
         return ident
@@ -106,25 +107,35 @@ class Engine:
         except TimeoutError as exc:
             raise Clarify("材料下载超时，请重新发送附件。") from exc
         text = "\n".join(m["raw_text"] for m in messages) or task["title"]
+        recent = db.rows(SQL["recent_finished_tasks"],(chat,self.clock()-14*86400))
+        parent = next((p for m in messages if m["reply_to_msg_id"] and
+                       (p := db.find_reply(chat,m["reply_to_msg_id"]))),None)
+        if not parent and (m := re.search(r"(?<!\w)#?T(\d{1,18})(?!\w)",text)):
+            parent = db.one("SELECT * FROM tasks WHERE chat_key=? AND id=? AND status IN ('done','waiting_user')",(chat,int(m[1])))
+        if not parent:
+            parent = db.one(SQL["latest_waiting_task"],(chat,self.clock()))
+        if not parent and recent and recent[0]["updated_at"] >= self.clock()-1800 and re.search("改成|加一列|调整|删掉|下调|上调|改为|再导",text):
+            parent = db.one("SELECT * FROM tasks WHERE id=?", (recent[0]["id"],))
+        if parent and parent["status"] == "waiting_user":
+            original = db.rows("SELECT * FROM messages WHERE task_id=? ORDER BY id",(parent["id"],))
+            text = ("\n".join(m["raw_text"] for m in original) or parent["title"]) + "\n补充说明：" + text
+            messages = [*original,*messages]
         base = datetime.fromtimestamp(min((m["created_at"] for m in messages),default=task["created_at"]), self.zone)
         materials, images = [], []
         for m in messages:
             for item in json.loads(m["attachments_json"]):
-                part, pics = await asyncio.to_thread(extract_attachment,self.cfg["data_dir"],AttachmentRef(**item))
+                try:
+                    part, pics = await asyncio.to_thread(extract_attachment,self.cfg["data_dir"],AttachmentRef(**item))
+                except Exception as exc:
+                    part, pics = wrap_untrusted(item.get("name","附件"),f"【附件未读取: {type(exc).__name__}】"), []
                 materials.append(part)
                 images.extend(pics)
         for link in dict.fromkeys(re.findall(r"https?://[^\s<>\"，。]+",text)):
-            materials.append(await fetch_article(link))
-        recent = db.rows("""SELECT id,title,updated_at FROM tasks WHERE chat_key=? AND latest_ver>0 AND status='done' AND
-            updated_at>=? ORDER BY updated_at DESC,id DESC LIMIT 15""",(chat,self.clock()-14*86400))
-        parent = next((p for m in messages if m["reply_to_msg_id"] and
-                       (p := db.find_reply(chat,m["reply_to_msg_id"]))),None)
-        if not parent and (m := re.search(r"(?<![A-Za-z0-9])#?T(\d{1,18})(?!\d)",text,re.I)):
-            parent = db.one("SELECT * FROM tasks WHERE chat_key=? AND id=?", (chat,int(m[1])))
-            if not parent or parent["status"] not in ("done","waiting_user"):
-                raise Clarify("当前会话找不到该任务编号，请核对。")
-        if not parent and recent and recent[0]["updated_at"] >= self.clock()-1800 and re.search("改成|加一列|调整|删掉|下调|上调|改为|再导",text):
-            parent = db.one("SELECT * FROM tasks WHERE id=?", (recent[0]["id"],))
+            try:
+                materials.append(await fetch_article(link))
+            except Exception as exc:
+                reason = f"HTTP {exc.response.status_code}" if hasattr(exc,"response") else type(exc).__name__
+                materials.append(wrap_untrusted(link,f"【链接未抓取: {exc if isinstance(exc,ValueError) else reason}】"))
         anchors = build_14d_anchor_table(base,self.zone.key)
         prompt = f"当前任务：{text}\n原始时间：{base.isoformat()}\n{anchors}\n" + "\n".join(materials)
         if not parent:
@@ -138,7 +149,7 @@ class Engine:
             extra = "\n上版资料：\n"+history(db,parent)
         heavy = bool(re.search(r"!gpt|用\s*gpt",text,re.I))
         role = "heavy_ace" if heavy else "multimodal_long" if images or len(prompt)>50_000 else "fast_extract"
-        extraction = prompt+("\n已锁定父任务，仅抽取本次修改要求。" if parent else extra)
+        extraction = prompt+("\n已锁定父任务，仅抽取本次修改要求。" if parent and parent["status"]=="done" else extra)
         try:
             response = await self.router.call(role,extraction,ExtractionResult,images)
         except InvalidStructure:
@@ -160,15 +171,13 @@ class Engine:
             except (BudgetExceeded,TimeoutError) as exc:
                 raise Clarify(f"推理预算已用完。本轮已识别 {len(result.todos)} 项待办，"
                               "请缩小要比较的任务范围。") from exc
-        elif parent or (result.intent in ("doc","followup") and not result.deliverable):
+        elif (parent and parent["latest_ver"]) or (result.intent in ("doc","followup") and not result.deliverable):
             response = await self.router.call("heavy_ace" if heavy else "doc_writer",
                     prompt+extra+"\n返回完整新版蓝图，保留原格式并追加所需格式。",DeliverableSpec,images)
             result.deliverable = response.value
             note = response.note or note
-        if parent and result.deliverable and result.deliverable.blueprint.kind == "sheet":
-            ir = result.deliverable.blueprint
-            if "xlsx" not in ir.formats:
-                ir.formats.insert(0,"xlsx")
+        if parent and result.deliverable and (ir := result.deliverable.blueprint).kind == "sheet" and "xlsx" not in ir.formats:
+            ir.formats.insert(0,"xlsx")
         await asyncio.to_thread(self._commit,task,parent,result,text,response.model,note,base)
 
     async def _loop(self, chat, prompt, context, result, heavy, images):
@@ -202,26 +211,22 @@ class Engine:
 
     def _commit(self, task, parent, result, text, model, note, base):
         work, token, chat = task["id"],task["lease_token"],task["chat_key"]
-        target = parent["id"] if parent else work
-        previous = parent["latest_ver"] if parent else task["latest_ver"]
+        target, previous = (parent or task)["id"], (parent or task)["latest_ver"]
         now = datetime.fromtimestamp(self.clock(),self.zone)
         t, ver = int(now.timestamp()), previous+1
         blueprint = result.deliverable.blueprint if result.deliverable else None
+        prepared = nullcontext(([],None))
         if blueprint:
             from .renderers import stage
-        prepared = stage(self.cfg,blueprint,target,ver,now.date()) if blueprint else nullcontext(([],None))
+            prepared = stage(self.cfg,blueprint,target,ver,now.date())
         todos = [(v,reconcile_due_time(v,base,self.zone.key)) for v in result.todos]
         with prepared as (files,publish), self.db.batch() as db:
             if not db.finish_task(work,token,"done",self.clock()):
                 raise RuntimeError("任务租约已失效")
-            current = db.one("SELECT latest_ver,status FROM tasks WHERE id=? AND chat_key=?", (target,chat))
-            if not current or current[0] != previous or current["status"] not in ("done","waiting_user"):
-                raise Clarify("原稿刚刚更新，请确认基于最新版继续修改。")
             capsule = compact({"goal":result.title[:100],"key_facts":[]})
-            db.one("""UPDATE tasks SET title=?,intent=?,latest_ver=?,summary_capsule=?,status='done',
-                expires_at=NULL,updated_at=? WHERE id=?""",(result.title,result.intent,ver,capsule,t,target),write=True)
-            db.one("""INSERT INTO task_revisions(task_id,version,instruction,structured_spec,artifacts_json,
-                model_used,created_at) VALUES(?,?,?,?,?,?,?)""",(target,ver,text,blueprint.model_dump_json()
+            if not db.one(SQL["complete_revision"],(result.title,result.intent,ver,capsule,t,target,chat,previous),write=True):
+                raise Clarify("原稿刚刚更新，请确认基于最新版继续修改。")
+            db.one(SQL["add_revision"],(target,ver,text,blueprint.model_dump_json()
                 if blueprint else "{}",compact(files),model,t),write=True)
             if target != work:
                 db.one("UPDATE messages SET task_id=? WHERE task_id=?", (target,work),write=True)
@@ -242,8 +247,6 @@ class Engine:
                     raise FileExistsError(publish.target)
                 db.one("UPDATE task_revisions SET staging_dir=? WHERE task_id=? AND version=?",
                        (publish.folder.name,target,ver),write=True)
-                db.one("UPDATE tasks SET status='publishing' WHERE id=?",(target,),write=True)
-                db.one("UPDATE deliveries SET status='publishing' WHERE dedupe_key=?",(key,),write=True)
                 publish.retained = True
         if blueprint:
             self._publish_pending()
@@ -265,11 +268,7 @@ class Engine:
                 else:
                     # Power loss after rename, before committing the SQLite acknowledgement.
                     for item in json.loads(rev["artifacts_json"]):
-                        with safe_data_path(root,target/item["name"]).open("rb") as stream:
-                            if hashlib.file_digest(stream,"sha256").hexdigest() != item["sha256"]:
-                                raise ValueError("已发布文件哈希不符")
+                        if file_hash(safe_data_path(root,target/item["name"])) != item["sha256"]:
+                            raise ValueError("已发布文件哈希不符")
                 db.one("UPDATE task_revisions SET staging_dir=NULL WHERE id=?",(row[0],),write=True)
-                db.one("UPDATE tasks SET status='done' WHERE id=?",(ident,),write=True)
-                db.one("UPDATE deliveries SET status='pending' WHERE dedupe_key=?",
-                       (f"revision:{ident}:{ver}",),write=True)
         return bool(pending)

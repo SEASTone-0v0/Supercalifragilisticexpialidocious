@@ -1,8 +1,8 @@
 # 大统领 Datongling
 
-1. Windows 双击 `安装.cmd`。安装器用当前账户准备环境、离线体检并启动工作台，以后登录自动运行。预览用 `安装.cmd --dry-run`。首次安装需要联网，未安装 uv 时需要 WinGet。
+1. Windows 双击 `安装.cmd`。安装器用当前账户准备环境、离线体检并启动工作台，安装完成自动打开工作台，以后登录自动运行。预览用 `安装.cmd --dry-run`。首次安装需要联网，未安装 uv 时需要 WinGet。
 2. 在项目的 `.env` 填入已开通的模型 Key，在 `config.toml` 核对模型名。修改后运行下方的停止和启动命令。
-3. 打开 <http://127.0.0.1:18765> 派活或拖入文件。PowerShell 也可单次运行：
+3. 打开 <http://127.0.0.1:18765> 派活或分批拖入文件，按 Ctrl+Enter 发送。PowerShell 也可单次运行：
 
 ```powershell
 $env:UV_PROJECT_ENVIRONMENT = Join-Path $env:LOCALAPPDATA 'Datongling\venv'

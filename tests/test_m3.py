@@ -153,6 +153,7 @@ async def running(adapter):
 async def test_onebot_ws(app):
     db,cfg=app
     cfg["whitelist"]["qq_users"]=["7"]
+    cfg["whitelist"]["qq_groups"]=["42"]
     seen=[]
     inbox=Inbox(db,cfg)
     bot=OneBot(inbox)
@@ -186,6 +187,7 @@ async def test_onebot_ws(app):
                     {"type":"text","data":{"text":"/dt 修订"}},{"type":"reply","data":{"id":"987"}},
                     {"type":"forward","data":{"id":"1"}}])
                 await ws.send(json.dumps({**event,"user_id":8}))
+                await ws.send(json.dumps({**event,"group_id":43}))
                 await ws.send(json.dumps({**event,"message":[{"type":"text","data":{"text":"闲聊"}}]}))
                 for i in range(10):
                     await ws.send(json.dumps(event))
@@ -366,7 +368,7 @@ async def test_download_decrypt_and_fallback(app,monkeypatch):
     bot.ready.set()
     result=await bot.send(dict(chat_key="wecom:alice",text_body="归档完成",files_json=json.dumps([{"rel_path":"artifacts/T001/v1/result.txt"}])))
     assert result==["fallback"]
-    assert "归档完成" in sent[0]["markdown"]["content"] and "/artifacts/T001/v1/result.txt" in sent[0]["markdown"]["content"]
+    assert "归档完成" in sent[0]["markdown"]["content"] and "请在电脑端打开查看" in sent[0]["markdown"]["content"]
 
 def test_source_budget_and_history(app):
     from datongling.config import ROOT

@@ -1,7 +1,4 @@
-import asyncio
-import json
-import os
-import re
+import asyncio, json, os, re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -10,31 +7,29 @@ from zoneinfo import ZoneInfo
 
 from icalendar import Alarm, Calendar, Todo
 
-from .config import safe_data_path
+from .config import ASSETS, safe_data_path
 
 START, END = "<!-- AUTO-START -->", "<!-- AUTO-END -->"
-STATUS = {"open":"待办", "done":"已完成", "cancelled":"已取消", "pending_confirmation":"待确认"}
+STATUS = {"open":"待办", "done":"已完成", "cancelled":"已取消", "pending_confirmation":"[待确认时间]"}
 
 def atomic_write(path, data):
     data = data.encode("utf-8") if isinstance(data, str) else data
-    temp = None
+    out = NamedTemporaryFile(dir=path.parent,delete=False)
+    temp = Path(out.name)
     try:
-        with NamedTemporaryFile(dir=path.parent, delete=False) as f:
-            temp = Path(f.name)
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(temp, path)
+        with out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temp,path)
     finally:
-        if temp:
-            temp.unlink(missing_ok=True)
+        temp.unlink(missing_ok=True)
 
 def artifact_links(root, artifacts):
     links = []
     for item in json.loads(artifacts):
         try:
-            path = safe_data_path(root, item["rel_path"])
-            relative = path.relative_to(root / "artifacts")
+            relative = safe_data_path(root,item["rel_path"]).relative_to(root/"artifacts")
         except ValueError:
             continue
         links.append({"name":item["name"], "href":"./artifacts/"+quote(relative.as_posix())})
@@ -67,10 +62,10 @@ def calendar_bytes(todos, zone):
     return cal.to_ical()
 
 def markdown(value):
-    return re.sub(r"([\\\[\]()*_\x60#!])", r"\\\1", " ".join(str(value).splitlines())
-                  .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+    return re.sub(r"([\\\[\]*_\x60|])", r"\\\1", " ".join(str(value).splitlines())
+                  .replace("&","&amp;").replace("<","&lt;").replace(">","&gt;"))
 
-def write_journal(path, day, tasks, todos, events):
+def write_journal(path, day, tasks, todos, events, force=False):
     lines = [START, f"## 今日概览 · {day}", f"{len(tasks)} 项任务 · {len(todos)} 项待办", "", "### 任务与成品"]
     for task in tasks:
         lines.append(f"- T{task['id']:03} {markdown(task['title'])}")
@@ -85,11 +80,12 @@ def write_journal(path, day, tasks, todos, events):
         _, end, right = tail.partition(END.encode())
         if not end:
             raise ValueError(f"{path.name} 的自动区块缺少结束标记")
-        atomic_write(path, left + block + right)
+        if force or tail != block[len(START):] + right:
+            atomic_write(path, left + block + right)
     else:
         atomic_write(path, block + b"\n\n" + old)
 
-def refresh_views(db, cfg, now_dt=None):
+def refresh_views(db, cfg, now_dt=None, *, rebuild=False):
     root, zone = cfg["data_dir"], ZoneInfo(cfg["app"]["timezone"])
     def day(timestamp):
         return datetime.fromtimestamp(timestamp, zone).date().isoformat()
@@ -104,19 +100,20 @@ def refresh_views(db, cfg, now_dt=None):
         events = [dict(r) for r in c.execute("SELECT * FROM events ORDER BY date_local,time_local,seq")]
     dates = {today, *(e["date_local"] for e in events), *(v["day"] for t in tasks.values() for v in t["versions"])}
     for r in [*tasks.values(), *todos]:
-        dates.update((day(r["created_at"]), day(r["updated_at"])))
+        dates.update(day(r[k]) for k in ("created_at","updated_at","due_at") if k in r)
+    dates.update(p.stem for p in (root/"journals").glob("????-??-??.md"))
     for d in sorted(dates):
         daily_tasks = [{**t,"versions":[v for v in t["versions"] if v["day"] == d]} for t in tasks.values()
                        if d in (day(t["created_at"]),day(t["updated_at"])) or any(v["day"] == d for v in t["versions"])]
         write_journal(safe_data_path(root,f"journals/{d}.md"), d, daily_tasks,
                       [t for t in todos if d in map(day,(t["created_at"],t["updated_at"],t["due_at"]))],
-                      [e for e in events if e["date_local"] == d])
-    board = {"tasks":list(tasks.values()), "events":events[-30:][::-1], "todos":[
-        {"id":t["id"], "title":t["title"], "status":STATUS[t["status"]], "due":
+                      [e for e in events if e["date_local"] == d], rebuild or d == today)
+    board = {"generated_at":(now_dt or datetime.now(zone)).isoformat(), "tasks":list(tasks.values()), "events":events[-30:][::-1], "todos":[
+        {**{k:t[k] for k in ("id","title","priority","due_at","all_day")}, "status":STATUS[t["status"]], "due":
          datetime.fromtimestamp(t["due_at"],zone).strftime("%m-%d" if t["all_day"] else "%m-%d %H:%M")} for t in todos]}
     payload = json.dumps(board, ensure_ascii=False).replace("</", "<\\/").replace("\u2028","\\u2028").replace("\u2029","\\u2029")
     atomic_write(safe_data_path(root,"board-data.js"), "window.__BOARD_DATA__ = "+payload+";\n")
-    atomic_write(safe_data_path(root,"看板.html"), Path(__file__).with_name("assets").joinpath("看板.html").read_bytes())
+    atomic_write(safe_data_path(root,"看板.html"), ASSETS.joinpath("看板.html").read_bytes())
     atomic_write(safe_data_path(root,"calendar.ics"), calendar_bytes(todos,zone))
 
 class ProjectionDebouncer:

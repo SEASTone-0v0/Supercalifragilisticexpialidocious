@@ -1,7 +1,4 @@
-import hashlib
-import html
-import os
-import re
+import hashlib, html, os, re
 from contextlib import contextmanager
 from datetime import date
 from dataclasses import dataclass
@@ -20,11 +17,12 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-from .config import safe_data_path
+from .exporter import markdown
+from .config import ASSETS, safe_data_path
 from .schemas import DocBlock, DocIR, DocTable
 
 BLUE = "1E3A5F"
-FONT = Path(__file__).with_name("assets") / "fonts/NotoSansSC-Regular-GB.ttf"
+FONT = ASSETS / "fonts/NotoSansSC-Regular-GB.ttf"
 
 def blocks(ir):
     if isinstance(ir, DocIR):
@@ -32,8 +30,7 @@ def blocks(ir):
     else:
         for tab in ir.tabs:
             yield DocBlock(kind="heading", text=tab.name)
-            rows = [["" if v is None else str(v) for v in row] for row in tab.rows]
-            yield DocTable(headers=[c.name for c in tab.columns], rows=rows)
+            yield DocTable(headers=[c.name for c in tab.columns],rows=[["" if v is None else str(v) for v in row] for row in tab.rows])
 
 def docx_file(path, ir, cfg):
     doc = Document()
@@ -45,6 +42,11 @@ def docx_file(path, ir, cfg):
         for key in ("asciiTheme","hAnsiTheme","eastAsiaTheme"):
             fonts.attrib.pop(qn("w:"+key),None)
         fonts.set(qn("w:eastAsia"), family)
+    def element(tag, **attrs):
+        node = OxmlElement("w:"+tag)
+        for key,value in attrs.items():
+            node.set(qn("w:"+key),value)
+        return node
     for style in doc.styles:
         if hasattr(style, "font"):
             font(style)
@@ -54,35 +56,36 @@ def docx_file(path, ir, cfg):
     def paragraph(text, style=None, bold=False):
         p = doc.add_paragraph(style=style)
         run = p.add_run(text)
-        if bold:
-            run.bold = True
+        run.bold = True if bold else None
         font(run)
         return p
     paragraph(ir.title, "Title")
     for b in blocks(ir):
         if b.kind == "table":
             table = doc.add_table(rows=0, cols=len(b.headers))
+            table.style = "Table Grid"
             for i, row in enumerate([b.headers, *b.rows]):
                 record = table.add_row()
+                record._tr.get_or_add_trPr().append(element("cantSplit"))
                 if not i:
                     record._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
                 for cell, text in zip(record.cells, row, strict=True):
                     run = cell.paragraphs[0].add_run(text)
                     font(run)
-                    shade = OxmlElement("w:shd")
-                    shade.set(qn("w:fill"), BLUE if not i else ("EAF0F6" if i%2 else "FFFFFF"))
-                    cell._tc.get_or_add_tcPr().append(shade)
+                    fill = BLUE if not i else ("EAF0F6" if i%2 else "FFFFFF")
+                    cell._tc.get_or_add_tcPr().append(element("shd",fill=fill))
                     if not i:
+                        run.bold = True
                         run.font.color.rgb = RGBColor.from_string("FFFFFF")
         elif b.kind == "list":
             for item in b.items:
-                paragraph(item, "List Bullet")
+                paragraph(item, "List Bullet", b.bold)
         else:
             p = paragraph(b.text, f"Heading {b.level}" if b.kind == "heading" else None, b.bold)
             if b.kind == "callout":
-                shade = OxmlElement("w:shd")
-                shade.set(qn("w:fill"), "E4EEF8")
-                p._p.get_or_add_pPr().append(shade)
+                border = element("pBdr")
+                border.append(element("left",val="single",sz="18",color=BLUE,space="6"))
+                p._p.get_or_add_pPr().extend([border,element("shd",fill="E4EEF8")])
     doc.save(path)
 
 def xlsx_file(path, ir):
@@ -102,6 +105,8 @@ def xlsx_file(path, ir):
                 val = cell.value
                 if isinstance(val, str):
                     cell.data_type = "s"  # Only our summary row may contain formulas.
+                if isinstance(val,(int,float)) and column.type == "money":
+                    val = f"{val:,.2f}"
                 width = max(width, *(len(s.encode("gbk","replace")) for s in str(val or ("0" if val == 0 else "")).split("\n")))
                 cell.alignment = Alignment(vertical="center", wrap_text=True)
                 if cell.row == 1:
@@ -113,7 +118,15 @@ def xlsx_file(path, ir):
             if column.name in tab.sum_columns:
                 last = len(tab.rows)+1
                 total = sheet.cell(last+1, i, f"=SUM({letter}2:{letter}{last})" if last>1 else "=SUM(0)")
-                total.number_format = sheet.cell(2,i).number_format
+                total.number_format = "#,##0.00" if column.type == "money" else "#,##0.##"
+                amount = sum(row[i-1] or 0 for row in tab.rows)
+                sheet.column_dimensions[letter].width = max(sheet.column_dimensions[letter].width,len(f"{amount:,.2f}")+5)
+        if tab.sum_columns:
+            totals = sheet[sheet.max_row]
+            label = next((cell for cell in totals if cell.value is None),None)
+            (label if label is not None else sheet.cell(sheet.max_row,len(tab.columns)+1)).value = "合计"
+            for cell in sheet[sheet.max_row]:
+                cell.font, cell.fill = Font(bold=True), PatternFill("solid",fgColor="E4EEF8")
     book.save(path)
 
 class BusinessPDF(FPDF):
@@ -122,12 +135,14 @@ class BusinessPDF(FPDF):
         self.rect(0,0,self.w,4,style="F")
 
     def footer(self):
+        self.set_text_color("#252C36")
         self.set_y(-14)
         self.set_font("Report", size=9)
         self.cell(0, 8, f"第 {self.page_no()} / {{nb}} 页", align="C")
 
 def pdf_file(path, ir, cfg):
-    pdf = BusinessPDF()
+    wide = any(b.kind=="table" and len(b.headers)>6 for b in blocks(ir))
+    pdf = BusinessPDF(orientation="L" if wide else "P")
     win = Path(os.getenv("WINDIR", "/nonexistent")) / "Fonts"
     choices = [cfg.get("render",{}).get("font_path"), win/"msyh.ttc", win/"simsun.ttc",
                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", FONT]
@@ -138,14 +153,15 @@ def pdf_file(path, ir, cfg):
     pdf.add_page()
     for b in [DocBlock(kind="heading", text=ir.title), *blocks(ir)]:
         if b.kind == "table":
-            with pdf.table(headings_style=FontFace(color="#FFFFFF", fill_color="#"+BLUE),
-                           padding=1, line_height=5, wrapmode="CHAR", text_align="LEFT") as table:
-                for row in [b.headers, *b.rows]:
-                    table.row(row)
+            for start in range(0,len(b.headers),12):
+                with pdf.table(headings_style=FontFace(color="#FFFFFF", fill_color="#"+BLUE),
+                               padding=1, line_height=5, wrapmode="CHAR", text_align="LEFT") as table:
+                    for row in [b.headers, *b.rows]:
+                        table.row(row[start:start+12])
         else:
             heading = b.kind == "heading"
             if heading:
-                pdf.start_section(b.text, strict=False)
+                pdf.start_section(b.text, level=max(0,b.level-1), strict=False)
             pdf.set_font("Report", size=15 if heading else 11)
             pdf.set_text_color("#"+BLUE if heading else "#252C36")
             for line in (["• "+s for s in b.items] if b.kind == "list" else [b.text]):
@@ -153,30 +169,25 @@ def pdf_file(path, ir, cfg):
     pdf.output(path)
 
 def markup(ir, fmt):
-    def escaped(text):
-        return re.sub(r"([^\w\s\u0080-\U0010ffff])", r"\\\1", text).replace("\n", " ")
-    lines = ["# "+escaped(ir.title)]
+    lines = ["# "+markdown(ir.title)]
     for b in blocks(ir):
         if b.kind == "table":
             def row(values):
-                return "| "+" | ".join(map(escaped, values))+" |"
+                return "| "+" | ".join(map(markdown, values))+" |"
             lines.append("\n".join([row(b.headers), "|"+":---|"*len(b.headers), *(row(r) for r in b.rows)]))
         elif b.kind == "list":
-            lines.append("\n".join("- "+escaped(s) for s in b.items))
+            lines.append("\n".join("- "+("**"+markdown(s)+"**" if b.bold else markdown(s)) for s in b.items))
         else:
             prefix = "#"*min(6,b.level+1)+" " if b.kind == "heading" else "> " if b.kind == "callout" else ""
-            lines.append(prefix+escaped(b.text))
+            value = markdown(b.text)
+            lines.append(prefix + ("**"+value+"**" if b.bold else value))
     md = "\n\n".join(lines)+"\n"
     if fmt == "md":
         return md
     body = MarkdownIt("commonmark", {"html":False}).enable("table").disable("autolink").render(md)
-    return ('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" '
-            'content="width=device-width,initial-scale=1"><title>'+html.escape(ir.title)+'</title><style>'
-            'body{font:16px/1.65 sans-serif;max-width:64rem;margin:auto;padding:3vw;color:#202c39}'
-            'h1,h2,h3,th{color:#1e3a5f}table{width:100%;border-collapse:collapse}td,th{padding:.5em;'
-            'border:1px solid #cbd5df;overflow-wrap:anywhere}tr:nth-child(even),blockquote{background:#edf3f8}'
-            '@media print{tr,blockquote{break-inside:avoid}h1,h2,h3{break-after:avoid}thead{display:table-header-group}}'
-            '</style><main>'+body+'</main></html>')
+    from string import Template
+    return Template((ASSETS/"report.html").read_text("utf-8")).substitute(title=html.escape(ir.title),body=body)
+
 
 def verify(path, fmt):
     if not path.stat().st_size:
