@@ -1,5 +1,7 @@
 # 大统领 Datongling
 
+**第一次使用？** 见 [上手教程.md](./上手教程.md)。
+
 1. Windows 双击 `安装.cmd`。安装器用当前账户准备环境、离线体检并启动工作台，安装完成自动打开工作台，以后登录自动运行。预览用 `安装.cmd --dry-run`。首次安装需要联网，未安装 uv 时需要 WinGet。
 2. API Key 与本机 Agent 双模即用。默认先试已配 Key 的 HTTP 供应商，再调用本机已安装并登录的 Codex、agy、Claude Code、Gemini CLI 或 OpenCode。零 Key 可直接派活，本机识图走 Codex。
    工作台可查看通道状态、保存 Key 和测试连接。「已就绪」表示发现可执行文件，测试成功才表示登录与模型可用。
