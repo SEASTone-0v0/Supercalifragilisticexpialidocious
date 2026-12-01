@@ -46,7 +46,7 @@ class VerifyReleaseTest(unittest.TestCase):
     def test_is_bad_forbidden(self):
         for p in ("runs/x.jsonl", "a/test-runs/b", "artifacts/x", "backups/x.md",
                   "tmp-1/x", "node_modules/x", "__pycache__/x", "x.pyc", "x.sqlite3",
-                  "x.jsonl", "x.zstd", "x.log", "x.exe", "x.dll",
+                  "x.jsonl", "x.zstd", "x.log", "x.exe", "x.dll", ".git/config",
                   "lib/index.js.bak-20261120", "x.bak", "x.bak.md"):
             self.assertTrue(vr.is_bad(Path(p)), p)
 
@@ -67,6 +67,20 @@ class VerifyReleaseTest(unittest.TestCase):
             self.assertTrue(any("broken" in e for e in vr.check_links(doc, "[bad](missing.md)")))
             self.assertEqual(vr.check_links(doc, "[ext](https://x.dev/a) [m](mailto:a@b.c)"), [])
             self.assertEqual(vr.check_links(doc, "```\n[not](missing.md)\n```"), [])
+        finally:
+            vr.ROOT = old_root
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_walk_ignores_git_metadata(self):
+        tmp = tempfile.mkdtemp()
+        old_root = vr.ROOT
+        try:
+            vr.ROOT = Path(tmp)
+            (Path(tmp) / ".git" / "objects").mkdir(parents=True)
+            (Path(tmp) / ".git" / "config").write_text("private", encoding="utf-8")
+            (Path(tmp) / "README.md").write_text("release", encoding="utf-8")
+            self.assertEqual(list(vr.walk()), [Path("README.md")])
+            self.assertTrue(vr.is_bad(Path(".git/config")))
         finally:
             vr.ROOT = old_root
             shutil.rmtree(tmp, ignore_errors=True)

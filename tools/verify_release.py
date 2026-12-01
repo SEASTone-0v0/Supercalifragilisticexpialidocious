@@ -5,6 +5,7 @@
 
 import hashlib
 import json
+import os
 import re
 import sys
 import urllib.parse
@@ -31,9 +32,12 @@ LINK_RE = re.compile(r'\[([^\]]*)\]\(\s*(?:<([^>]*)>|([^)\s]*))\s*\)')
 
 
 def walk():
-    for p in sorted(ROOT.rglob("*")):
-        if p.is_file() and p.name != "manifest.sha256":
-            yield p.relative_to(ROOT)
+    """遍历发布文件，但跳过 Git 自身元数据；其他违禁目录仍会被检查。"""
+    for base, dirs, files in os.walk(ROOT):
+        dirs[:] = sorted(d for d in dirs if d != ".git")
+        for name in sorted(files):
+            if name != "manifest.sha256":
+                yield (Path(base) / name).relative_to(ROOT)
 
 
 def is_bad(path):

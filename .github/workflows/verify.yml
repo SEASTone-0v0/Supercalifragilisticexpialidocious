@@ -1,0 +1,23 @@
+name: offline-verify
+
+# 标准离线检查：校验私有串/违禁物/相对链接/SHA256 清单。本工作流在发布时运行，
+# 不代表本仓库历史 CI 已运行过（此仓库未声称 CI 已跑）。
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Scan content and regenerate manifest
+        run: python -B tools/verify_release.py
+      - name: Reject manifest drift
+        run: git diff --exit-code -- manifest.sha256
+      - name: Test verifier with malicious fixtures
+        run: python -B tools/test_verify_release.py
