@@ -1,6 +1,8 @@
 import json
 import sqlite3
 import time
+from copy import copy
+from contextlib import nullcontext
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -127,6 +129,11 @@ class Database:
         self.on_change = None
         with self.connect() as c:
             c.executescript(DDL)
+        with self.connect(True) as c:
+            if "prepare_state" not in {r[1] for r in c.execute("PRAGMA table_info(messages)")}:
+                c.execute("ALTER TABLE messages ADD COLUMN prepare_state TEXT NOT NULL DEFAULT 'ready'")
+            if "staging_dir" not in {r[1] for r in c.execute("PRAGMA table_info(task_revisions)")}:
+                c.execute("ALTER TABLE task_revisions ADD COLUMN staging_dir TEXT")
 
     @contextmanager
     def connect(self, write=False):
@@ -155,6 +162,16 @@ class Database:
     def changed(self):
         if self.on_change:
             self.on_change()
+
+    @contextmanager
+    def batch(self):
+        """Run existing store operations on one connection and notify after commit."""
+        with self.connect(True) as connection:
+            scoped = copy(self)
+            scoped.connect = lambda write=False: nullcontext(connection)
+            scoped.on_change = None
+            yield scoped
+        self.changed()
 
     def insert_message(self, env):
         args = (env.channel, env.chat_key, env.sender_id, env.msg_id, env.reply_to_msg_id,
@@ -255,7 +272,7 @@ class Database:
             if parsed:
                 updates += ",due_at=?,remind_at=?,all_day=?,raw_time_expr=?,confidence=?"
                 args.extend([int(parsed.due.timestamp()),parsed.remind_at,parsed.all_day,expr,parsed.confidence])
-            row = c.execute(f"UPDATE todos SET {updates} WHERE chat_key=? AND id=? AND status='open' RETURNING *",
+            row = c.execute(f"UPDATE todos SET {updates} WHERE chat_key=? AND id=? AND status IN ('open','pending_confirmation') RETURNING *",
                             [*args,chat_key,i]).fetchone()
             if row:
                 c.execute("""UPDATE deliveries SET status='failed',updated_at=? WHERE status='pending'
@@ -326,3 +343,8 @@ class Database:
         return bool(self.one("""UPDATE llm_usage SET actual_tokens=?,status=?,latency_ms=?
             WHERE call_id=? AND status='reserved' RETURNING call_id""",
             (actual_tokens,status,latency_ms,call_id), write=True))
+
+    def start_llm_usage(self, call_id, day, provider, model, role, tokens):
+        self.one("""INSERT INTO llm_usage(call_id,date_local,provider,model,role,reserved_tokens,status,
+            created_at) VALUES(?,?,?,?,?,?,'reserved',?)""",
+            (call_id,day,provider,model,role,tokens,stamp()),write=True)

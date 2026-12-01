@@ -1,4 +1,5 @@
 from datetime import datetime
+from math import isfinite
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -52,8 +53,14 @@ class DocBlock(Contract):
 
 class DocTable(Contract):
     kind: Literal["table"] = "table"
-    headers: list[str]
+    headers: list[str] = Field(min_length=1)
     rows: list[list[str]]
+
+    @model_validator(mode="after")
+    def validate_grid(self):
+        if any(len(row) != len(self.headers) for row in self.rows):
+            raise ValueError("表格行宽必须与表头一致")
+        return self
 
 
 class DocIR(Contract):
@@ -80,6 +87,14 @@ class SheetTab(Contract):
             raise ValueError("行宽必须与列数一致")
         if set(self.sum_columns) - {c.name for c in self.columns if c.type in ("number", "money")}:
             raise ValueError("汇总列必须是已声明的数值列")
+        for row in self.rows:
+            for i, col in enumerate(self.columns):
+                value = row[i]
+                if col.type in ("number", "money") and value not in (None, ""):
+                    if isinstance(value, str):
+                        row[i] = float(value)
+                    if not isfinite(row[i]):
+                        raise ValueError("数值列必须是有限数值")
         return self
 
 

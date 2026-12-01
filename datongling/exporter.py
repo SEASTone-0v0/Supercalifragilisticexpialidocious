@@ -13,7 +13,7 @@ from icalendar import Alarm, Calendar, Todo
 from .config import safe_data_path
 
 START, END = "<!-- AUTO-START -->", "<!-- AUTO-END -->"
-STATUS = {"open":"待办", "done":"已完成", "cancelled":"已取消"}
+STATUS = {"open":"待办", "done":"已完成", "cancelled":"已取消", "pending_confirmation":"待确认"}
 
 
 def atomic_write(path, data):
@@ -48,6 +48,8 @@ def calendar_bytes(todos, zone):
     cal.add("prodid", "-//Datongling//Todos//ZH")
     cal.add("version", "2.0")
     for row in todos:
+        if row["status"] == "pending_confirmation":
+            continue
         item = Todo()
         due = datetime.fromtimestamp(row["due_at"], UTC)
         item.add("uid", row["uid"])
@@ -101,7 +103,7 @@ def refresh_views(db, cfg, now_dt=None):
     with db.connect() as c:
         tasks = {r["id"]: {**dict(r), "versions":[]} for r in c.execute(
             "SELECT id,title,status,created_at,updated_at FROM tasks ORDER BY updated_at DESC,id DESC")}
-        for r in c.execute("SELECT task_id,version,artifacts_json,created_at FROM task_revisions ORDER BY task_id,version"):
+        for r in c.execute("SELECT task_id,version,artifacts_json,created_at FROM task_revisions WHERE staging_dir IS NULL ORDER BY task_id,version"):
             tasks[r["task_id"]]["versions"].append({"version":r["version"], "day":day(r["created_at"]),
                                                     "files":artifact_links(root,r["artifacts_json"])})
         todos = [dict(r) for r in c.execute("SELECT * FROM todos ORDER BY due_at,id")]

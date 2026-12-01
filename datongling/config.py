@@ -40,7 +40,7 @@ def is_sender_allowed(cfg, channel, sender_id):
     return str(sender_id) in map(str, cfg["whitelist"].get(channel + "_users", ()))
 
 
-def validate_external_url(url):
+def validate_external_url(url, *, addresses=False):
     parts = urlsplit(url)
     if (parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None
             or "\\" in url or "%" in parts.netloc or any(c.isspace() for c in url)):
@@ -60,7 +60,7 @@ def validate_external_url(url):
             raise ValueError("拒绝非公网地址")
     if not ips:
         raise ValueError("域名无地址")
-    return url
+    return [str(ip) for ip in ips] if addresses else url
 
 
 def wrap_untrusted(source, text):

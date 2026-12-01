@@ -1,0 +1,273 @@
+import asyncio
+import hashlib
+import json
+import re
+import time
+from contextlib import nullcontext
+from datetime import datetime
+from typing import Literal
+from zoneinfo import ZoneInfo
+
+from .config import safe_data_path, wrap_untrusted
+from .exporter import refresh_views
+from .ingest import extract_attachment, fetch_article
+from .llm import Budget, BudgetExceeded, InvalidStructure, Router, compact
+from .renderers import Publication, stage
+from .schemas import AttachmentRef, Contract, DeliverableSpec, ExtractionResult, TodoDraft
+from .timeparse import build_14d_anchor_table, reconcile_due_time
+
+
+class Action(Contract):
+    tool: Literal["search_history_tasks","read_task_revision","upsert_todo","render_deliverable","ask_clarification"]
+    query: str = ""
+    task_id: int | None = None
+    todo: TodoDraft | None = None
+    deliverable: DeliverableSpec | None = None
+    finished: bool = False
+
+
+class Clarify(ValueError):
+    pass
+
+
+def history(db, parent):
+    row = db.one("SELECT structured_spec FROM task_revisions WHERE task_id=? AND version=?",
+                 (parent["id"],parent["latest_ver"]))
+    spec = compact(json.loads(row[0])) if row else "{}"
+    capsule = compact(json.loads(parent["summary_capsule"]))
+    # Byte limits upper-bound byte-level tokenizer counts, including JSON punctuation.
+    # Never truncate financial rows or send invalid JSON to the writer.
+    if len(spec.encode()) > 1398 or len(capsule.encode()) > 600:
+        raise Clarify("上版蓝图超出历史上下文预算，请附上需要修改的表页或段落。")
+    return capsule+"\n"+spec
+
+
+class Engine:
+    def __init__(self, db, cfg, router=None, clock=time.time):
+        self.db, self.cfg, self.clock = db, cfg, clock
+        self.zone = ZoneInfo(cfg["app"]["timezone"])
+        self.router = router or Router(db,cfg)
+
+    async def run_once(self):
+        now = int(self.clock())
+        published = await asyncio.to_thread(self._publish_pending)
+        self.db.one("UPDATE tasks SET status='queued' WHERE status='collecting' AND expires_at<=?", (now,),write=True)
+        expired = self.db.one("""UPDATE tasks SET status='cancelled',updated_at=? WHERE
+            status='waiting_user' AND expires_at<=? RETURNING id""", (now,now), write=True)
+        if expired:
+            self.db.changed()
+        task = self.db.claim_task(now)
+        if not task:
+            if (expired or published) and not self.db.on_change:
+                refresh_views(self.db,self.cfg,datetime.fromtimestamp(now,self.zone))
+            return
+        ident, token = task["id"], task["lease_token"]
+        async def renew():
+            while True:
+                await asyncio.sleep(30)
+                if not self.db.renew_task(ident,token,self.clock()):
+                    raise RuntimeError("任务租约已失效")
+        try:
+            async with asyncio.TaskGroup() as group:
+                heartbeat = group.create_task(renew())
+                try:
+                    await self._execute(task)
+                except Clarify as exc:
+                    self._wait(task,str(exc))
+                finally:
+                    heartbeat.cancel()
+        finally:
+            self.db.finish_task(ident,token,"failed",self.clock())
+            if not self.db.on_change:
+                refresh_views(self.db,self.cfg,datetime.fromtimestamp(self.clock(),self.zone))
+        return ident
+
+    def _wait(self, task, message):
+        now = int(self.clock())
+        with self.db.batch() as db:
+            if not db.finish_task(task["id"],task["lease_token"],"done",now):
+                raise RuntimeError("任务租约已失效")
+            capsule = compact({"goal":task["title"][:64],"open_items":[message[:64]]})
+            db.one("UPDATE tasks SET status='waiting_user',expires_at=?,summary_capsule=? WHERE id=?",
+                   (now+72*3600,capsule,task["id"]), write=True)
+            db.enqueue_delivery(f"question:{task['id']}",task["chat_key"],message,task_id=task["id"])
+
+    async def _execute(self, task):
+        db, chat, ident = self.db, task["chat_key"], task["id"]
+        try:
+            async with asyncio.timeout(45):
+                while True:
+                    messages = db.rows("SELECT * FROM messages WHERE task_id=? ORDER BY id", (ident,))
+                    if any(m["prepare_state"] == "failed" for m in messages):
+                        raise Clarify("材料下载失败，请重新发送附件。")
+                    if all(m["prepare_state"] == "ready" for m in messages):
+                        break
+                    await asyncio.sleep(.2)
+        except TimeoutError as exc:
+            raise Clarify("材料下载超时，请重新发送附件。") from exc
+        text = "\n".join(m["raw_text"] for m in messages) or task["title"]
+        base = datetime.fromtimestamp(min((m["created_at"] for m in messages),default=task["created_at"]), self.zone)
+        materials, images = [], []
+        for m in messages:
+            for item in json.loads(m["attachments_json"]):
+                part, pics = await asyncio.to_thread(extract_attachment,self.cfg["data_dir"],AttachmentRef(**item))
+                materials.append(part)
+                images.extend(pics)
+        for link in dict.fromkeys(re.findall(r"https?://[^\s<>\"，。]+",text)):
+            materials.append(await fetch_article(link))
+        recent = db.rows("""SELECT id,title,updated_at FROM tasks WHERE chat_key=? AND latest_ver>0 AND status='done' AND
+            updated_at>=? ORDER BY updated_at DESC,id DESC LIMIT 15""",(chat,self.clock()-14*86400))
+        parent = next((p for m in messages if m["reply_to_msg_id"] and
+                       (p := db.find_reply(chat,m["reply_to_msg_id"]))),None)
+        if not parent and (m := re.search(r"(?<![A-Za-z0-9])#?T(\d{1,18})(?!\d)",text,re.I)):
+            parent = db.one("SELECT * FROM tasks WHERE chat_key=? AND id=?", (chat,int(m[1])))
+            if not parent or parent["status"] not in ("done","waiting_user"):
+                raise Clarify("当前会话找不到该任务编号，请核对。")
+        if not parent and recent and recent[0]["updated_at"] >= self.clock()-1800 and re.search("改成|加一列|调整|删掉|下调|上调|改为|再导",text):
+            parent = db.one("SELECT * FROM tasks WHERE id=?", (recent[0]["id"],))
+        anchors = build_14d_anchor_table(base,self.zone.key)
+        prompt = f"当前任务：{text}\n原始时间：{base.isoformat()}\n{anchors}\n" + "\n".join(materials)
+        if not parent:
+            if quoted := re.search(r"[《「“]([^》」”]{1,64})[》」”]",text):
+                hits = [r for r in db.search_tasks(chat,quoted[1]) if r["latest_ver"] and r["status"]=="done"]
+                recent = list({r["id"]:r for r in [*hits,*recent]}.values())[:15]
+            catalog = [[r["id"],r["title"][:48],datetime.fromtimestamp(r["updated_at"],self.zone).date().isoformat()]
+                       for r in recent]
+            catalog_text = wrap_untrusted("历史任务目录", compact(catalog))
+            extra = "\n如需继承，请选 inherit_task_id。"+catalog_text
+        else:
+            extra = "\n上版资料：\n"+history(db,parent)
+        heavy = bool(re.search(r"!gpt|用\s*gpt",text,re.I))
+        role = "heavy_ace" if heavy else "multimodal_long" if images or len(prompt)>50_000 else "fast_extract"
+        extraction = prompt+("\n已锁定父任务，仅抽取本次修改要求。" if parent else extra)
+        try:
+            response = await self.router.call(role,extraction,ExtractionResult,images)
+        except InvalidStructure:
+            if heavy or not re.search("跨表|跨多|多表|交叉核对",text):
+                raise
+            heavy = True
+            response = await self.router.call("heavy_ace",extraction,ExtractionResult,images)
+        result, note = response.value, response.note
+        if not parent and result.inherit_task_id:
+            if result.inherit_task_id not in {r["id"] for r in recent}:
+                raise Clarify("请提供要修改的任务编号。")
+            parent = db.one("SELECT * FROM tasks WHERE chat_key=? AND id=?", (chat,result.inherit_task_id))
+            extra = "\n上版资料：\n"+history(db,parent)
+        if result.needs_multi_step or result.intent == "multi_step":
+            try:
+                async with asyncio.timeout(180):
+                    response, loop_note = await self._loop(chat, prompt, extra, result, heavy, images)
+                    note = loop_note or note
+            except (BudgetExceeded,TimeoutError) as exc:
+                raise Clarify(f"推理预算已用完。本轮已识别 {len(result.todos)} 项待办，"
+                              "请缩小要比较的任务范围。") from exc
+        elif parent or (result.intent in ("doc","followup") and not result.deliverable):
+            response = await self.router.call("heavy_ace" if heavy else "doc_writer",
+                    prompt+extra+"\n返回完整新版蓝图，保留原格式并追加所需格式。",DeliverableSpec,images)
+            result.deliverable = response.value
+            note = response.note or note
+        if parent and result.deliverable and result.deliverable.blueprint.kind == "sheet":
+            ir = result.deliverable.blueprint
+            if "xlsx" not in ir.formats:
+                ir.formats.insert(0,"xlsx")
+        await asyncio.to_thread(self._commit,task,parent,result,text,response.model,note,base)
+
+    async def _loop(self, chat, prompt, context, result, heavy, images):
+        feedback, budget, note = "", Budget(), ""
+        for step in range(8):
+            reply = await self.router.call("heavy_ace" if heavy else "doc_writer",
+                prompt+context+"\n选择下一项内部工具，完成时标记 finished。\n"+feedback,Action,images,budget=budget)
+            a = reply.value
+            note = reply.note or note
+            if a.tool == "search_history_tasks":
+                rows = self.db.search_tasks(chat,a.query)
+                feedback = compact([[r["id"],r["title"][:48]] for r in rows])
+            elif a.tool == "read_task_revision":
+                row = self.db.one("SELECT * FROM tasks WHERE id=? AND chat_key=?",(a.task_id,chat))
+                context = history(self.db,row) if row else "当前会话没有该任务"
+                feedback = ""
+            elif a.tool == "ask_clarification":
+                raise Clarify(a.query or "请补充任务要求。")
+            elif a.tool == "upsert_todo" and a.todo:
+                result.todos = [t for t in result.todos if t.title != a.todo.title]+[a.todo]
+                feedback = "已暂存待办："+a.todo.title
+            elif a.tool == "render_deliverable" and a.deliverable:
+                result.deliverable = a.deliverable
+                feedback = "已暂存蓝图"
+            else:
+                feedback = "工具缺少参数"
+                continue
+            if a.finished:
+                return reply, note
+        raise Clarify(f"已到八步上限。本轮已识别 {len(result.todos)} 项待办，请指定最终输出。")
+
+    def _commit(self, task, parent, result, text, model, note, base):
+        work, token, chat = task["id"],task["lease_token"],task["chat_key"]
+        target = parent["id"] if parent else work
+        previous = parent["latest_ver"] if parent else task["latest_ver"]
+        now = datetime.fromtimestamp(self.clock(),self.zone)
+        t, ver = int(now.timestamp()), previous+1
+        blueprint = result.deliverable.blueprint if result.deliverable else None
+        prepared = stage(self.cfg,blueprint,target,ver,now.date()) if blueprint else nullcontext(([],None))
+        todos = [(v,reconcile_due_time(v,base,self.zone.key)) for v in result.todos]
+        with prepared as (files,publish), self.db.batch() as db:
+            if not db.finish_task(work,token,"done",self.clock()):
+                raise RuntimeError("任务租约已失效")
+            current = db.one("SELECT latest_ver,status FROM tasks WHERE id=? AND chat_key=?", (target,chat))
+            if not current or current[0] != previous or current["status"] not in ("done","waiting_user"):
+                raise Clarify("原稿刚刚更新，请确认基于最新版继续修改。")
+            capsule = compact({"goal":result.title[:100],"key_facts":[]})
+            db.one("""UPDATE tasks SET title=?,intent=?,latest_ver=?,summary_capsule=?,status='done',
+                expires_at=NULL,updated_at=? WHERE id=?""",(result.title,result.intent,ver,capsule,t,target),write=True)
+            db.one("""INSERT INTO task_revisions(task_id,version,instruction,structured_spec,artifacts_json,
+                model_used,created_at) VALUES(?,?,?,?,?,?,?)""",(target,ver,text,blueprint.model_dump_json()
+                if blueprint else "{}",compact(files),model,t),write=True)
+            if target != work:
+                db.one("UPDATE messages SET task_id=? WHERE task_id=?", (target,work),write=True)
+                db.one("DELETE FROM tasks WHERE id=?", (work,),write=True)
+            reply = f"T{target:03} v{ver} {result.reply_text or result.title}"
+            for draft,due in todos:
+                todo = db.create_todo(chat,draft.title,int((due.due or base).timestamp()),task_id=target,
+                    all_day=due.all_day,raw_time_expr=draft.raw_time_expr,priority=draft.priority,
+                    confidence=min(draft.confidence,due.confidence),now=t)
+                if not due.due or min(due.confidence,draft.confidence)<.6:
+                    db.one("UPDATE todos SET status='pending_confirmation' WHERE id=?", (todo,),write=True)
+                    reply += f"\n请确认 #{todo} 的截止时间。"
+            key = f"revision:{target}:{ver}"
+            db.append_event("revision",key,reply,now,task_id=target)
+            db.enqueue_delivery(key,chat,reply+note,files,target)
+            if publish:
+                if publish.target.exists():
+                    raise FileExistsError(publish.target)
+                db.one("UPDATE task_revisions SET staging_dir=? WHERE task_id=? AND version=?",
+                       (publish.folder.name,target,ver),write=True)
+                db.one("UPDATE tasks SET status='publishing' WHERE id=?",(target,),write=True)
+                db.one("UPDATE deliveries SET status='publishing' WHERE dedupe_key=?",(key,),write=True)
+                publish.retained = True
+        if blueprint:
+            self._publish_pending()
+
+    def _publish_pending(self):
+        root = self.cfg["data_dir"]
+        pending = self.db.rows("SELECT id FROM task_revisions WHERE staging_dir IS NOT NULL")
+        for row in pending:
+            with self.db.batch() as db:
+                rev = db.one("SELECT * FROM task_revisions WHERE id=? AND staging_dir IS NOT NULL",(row[0],))
+                if not rev:
+                    continue
+                ident, ver = rev["task_id"], rev["version"]
+                target = safe_data_path(root,f"artifacts/T{ident:03d}/v{ver}")
+                temp = safe_data_path(root,"artifacts/"+rev["staging_dir"])
+                if temp.is_dir():
+                    Publication(temp,target)()
+                else:
+                    # Power loss after rename, before committing the SQLite acknowledgement.
+                    for item in json.loads(rev["artifacts_json"]):
+                        with safe_data_path(root,target/item["name"]).open("rb") as stream:
+                            if hashlib.file_digest(stream,"sha256").hexdigest() != item["sha256"]:
+                                raise ValueError("已发布文件哈希不符")
+                db.one("UPDATE task_revisions SET staging_dir=NULL WHERE id=?",(row[0],),write=True)
+                db.one("UPDATE tasks SET status='done' WHERE id=?",(ident,),write=True)
+                db.one("UPDATE deliveries SET status='pending' WHERE dedupe_key=?",
+                       (f"revision:{ident}:{ver}",),write=True)
+        return bool(pending)
