@@ -1,0 +1,61 @@
+[app]
+timezone = "Asia/Shanghai"
+
+[briefing]
+morning = "08:30"
+evening = "21:30"
+
+[budget]
+gpt_daily_max_calls = 10
+gpt_daily_max_tokens = 80000
+
+# 每条路由按顺序尝试，条目格式为「供应商/模型 ID」。按账户权限调整模型 ID。
+[routes]
+fast_extract = ["deepseek/deepseek-chat", "kimi/kimi-k2.5", "gemini/gemini-2.5-flash"]
+multimodal_long = ["gemini/gemini-2.5-flash", "kimi/kimi-k2.5"]
+doc_writer = ["kimi/kimi-k2.5", "deepseek/deepseek-chat", "gemini/gemini-2.5-pro"]
+heavy_ace = ["gpt/gpt-5", "deepseek/deepseek-reasoner", "gemini/gemini-2.5-pro"]
+
+[providers.deepseek]
+base_url = "https://api.deepseek.com/v1"
+api_key_env = "DEEPSEEK_API_KEY"
+
+[providers.kimi]
+base_url = "https://api.moonshot.cn/v1"
+api_key_env = "KIMI_API_KEY"
+
+[providers.gemini]
+base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+api_key_env = "GEMINI_API_KEY"
+
+[providers.gpt]
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+
+[timeouts]
+request_seconds = 60
+transfer_seconds = 45
+
+[whitelist]
+qq_users = []
+qq_groups = []
+wecom_users = []
+
+[web]
+host = "127.0.0.1"
+port = 18765
+token_env = "WEB_TOKEN"
+
+[onebot]
+enabled = false
+ws_url = "ws://127.0.0.1:3001"
+access_token_env = "ONEBOT_ACCESS_TOKEN"
+group_prefix = "/dt"
+reconnect_min_seconds = 1
+reconnect_max_seconds = 60
+
+[wecom]
+enabled = false
+ws_url = "wss://openws.work.weixin.qq.com"
+bot_id_env = "WECOM_BOT_ID"
+secret_env = "WECOM_BOT_SECRET"
