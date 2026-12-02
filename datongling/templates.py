@@ -4,6 +4,19 @@ from openpyxl import load_workbook
 from .config import safe_data_path
 from .schemas import DocBlock, DocIR, DocTable, SheetPatch, TablePatch
 
+XML_INVALID = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+def xml_text(text):
+    return XML_INVALID.sub("", text)
+
+def excel_value(value, sheet, coordinate):
+    if not isinstance(value, str):
+        return value
+    cleaned = xml_text(value)
+    if len(cleaned) > 32767:
+        raise ValueError(f"{sheet}!{coordinate} 超出单元格上限 32767 字符，原始长度 {len(value)}，清洗后 {len(cleaned)}")
+    return cleaned
+
 class TemplateBoundsError(ValueError):
     pass
 
@@ -79,7 +92,7 @@ def replace_runs(p,values):
         start,a = offsets[match.start()]
         end,b = offsets[match.end()-1]
         tail = runs[end].text[b+1:]
-        runs[start].text = runs[start].text[:a]+values[match[0]]+(tail if start==end else "")
+        runs[start].text = runs[start].text[:a]+xml_text(values[match[0]])+(tail if start==end else "")
         if start!=end:
             for run in runs[start+1:end]:
                 run.text = ""
@@ -101,7 +114,7 @@ def fill_template(root,ir,path,preview):
                         cell = sheet.cell(region.min_row,region.min_col)
                         break
                 if cell.data_type!="f":
-                    cell.value = patch.value
+                    cell.value = excel_value(patch.value, sheet.title, cell.coordinate)
                     if isinstance(patch.value,str):
                         cell.data_type = "s"
             for sheet in book:
@@ -125,7 +138,7 @@ def fill_template(root,ir,path,preview):
             for paragraph in cell.paragraphs:
                 for run in paragraph.runs:
                     run.text = ""
-            (p.runs or [p.add_run()])[0].text = patch.value
+            (p.runs or [p.add_run()])[0].text = xml_text(patch.value)
         doc.save(path)
         if preview:
             from docx.table import Table

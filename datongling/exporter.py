@@ -5,9 +5,10 @@ from tempfile import NamedTemporaryFile
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from icalendar import Alarm, Calendar, Event, Todo, vRecur
+from icalendar import Alarm, Calendar, Event, Todo
 
 from .config import ASSETS, safe_data_path
+from .recurrence.rules import project_recurrence
 
 START, END = "<!-- AUTO-START -->", "<!-- AUTO-END -->"
 STATUS = {"open":"待办", "done":"已完成", "cancelled":"已取消", "pending_confirmation":"[待确认时间]"}
@@ -50,8 +51,7 @@ def calendar_bytes(todos, zone):
         item.add("summary", row["title"])
         item.add("sequence", row["seq"])
         if repeating:
-            item.add("dtstart",due.astimezone(zone).date() if row["all_day"] else due.astimezone(zone))
-            item.add("rrule",vRecur.from_ical(row["rrule"]))
+            project_recurrence(item, row, zone)
             item.add("status","CANCELLED" if row["status"]=="cancelled" else "CONFIRMED")
         else:
             item.add("status", {"open":"NEEDS-ACTION","done":"COMPLETED","cancelled":"CANCELLED"}[row["status"]])

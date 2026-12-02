@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS task_revisions ( id INTEGER PRIMARY KEY AUTOINCREMENT
     created_at INTEGER NOT NULL, UNIQUE(task_id, version) );
 CREATE TABLE IF NOT EXISTS todos ( id INTEGER PRIMARY KEY AUTOINCREMENT,
     task_id INTEGER REFERENCES tasks(id), chat_key TEXT NOT NULL, uid TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
-    rrule TEXT NOT NULL DEFAULT '', raw_time_expr TEXT NOT NULL DEFAULT '', due_at INTEGER NOT NULL, remind_at INTEGER NOT NULL,
+    rrule TEXT NOT NULL DEFAULT '', rrule_anchor_at INTEGER, rrule_due_at INTEGER, rrule_all_day INTEGER,
+    raw_time_expr TEXT NOT NULL DEFAULT '', due_at INTEGER NOT NULL, remind_at INTEGER NOT NULL,
     all_day INTEGER NOT NULL DEFAULT 0, priority TEXT NOT NULL DEFAULT 'normal', confidence REAL NOT NULL DEFAULT 1.0,
     status TEXT NOT NULL DEFAULT 'open', seq INTEGER NOT NULL DEFAULT 0, notified_stage INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, completed_at INTEGER );

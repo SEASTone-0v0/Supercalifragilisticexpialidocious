@@ -115,7 +115,7 @@ def recurring(s, base):
     if clock:
         rule += f";BYHOUR={anchor.hour};BYMINUTE={anchor.minute};BYSECOND=0"
     first = rrulestr(rule.replace(";INTERVAL=2",""),dtstart=anchor).after(base if clock else anchor, inc=not clock)
-    return DueTime(first,not clock,1,rule)
+    return DueTime(first,not clock,1,rule) if first is not None else DueTime()
 
 def parse_time(expr, base_dt, tz_name, *, fallback=True):
     base = local(base_dt, tz_name)

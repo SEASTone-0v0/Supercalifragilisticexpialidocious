@@ -6,19 +6,13 @@ from pathlib import Path
 from uuid import uuid4
 
 from .config import safe_data_path
+from .recurrence.rules import next_occurrence, recurrence
 
 SQL = dict(section.strip().split("\n",1) for section in
            Path(__file__).with_name("queries.sql").read_text("utf-8").removeprefix("-- ").split("\n-- "))
 
 def stamp(now=None):
     return int(time.time() if now is None else now)
-
-def next_occurrence(row, now):
-    from dateutil.rrule import rrulestr
-    due = datetime.fromtimestamp(row["due_at"], now.tzinfo)
-    cutoff = now.replace(hour=0,minute=0,second=0,microsecond=0) if row["all_day"] else now
-    rule = rrulestr(row["rrule"],dtstart=due)
-    return int(rule.after(max(due,cutoff), inc=bool(row["all_day"] and due<cutoff)).timestamp())
 
 class Database:
     @classmethod
@@ -32,7 +26,11 @@ class Database:
         with self.connect() as c:
             c.executescript(Path(__file__).with_name("schema.sql").read_text("utf-8"))
         with self.connect(True) as c:
-            for table,column,spec in [("todos","rrule","TEXT NOT NULL DEFAULT ''"),("messages","prepare_state","TEXT NOT NULL DEFAULT 'ready'"),("task_revisions","staging_dir","TEXT")]:
+            for table,column,spec in [
+                ("todos","rrule","TEXT NOT NULL DEFAULT ''"),
+                ("todos","rrule_anchor_at","INTEGER"), ("todos","rrule_due_at","INTEGER"), ("todos","rrule_all_day","INTEGER"),
+                ("messages","prepare_state","TEXT NOT NULL DEFAULT 'ready'"), ("task_revisions","staging_dir","TEXT"),
+            ]:
                 if column not in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}:
                     c.execute(f"ALTER TABLE {table} ADD COLUMN {column} {spec}")
 
@@ -175,7 +173,7 @@ class Database:
         t = stamp(now)
         with self.connect(True) as c:
             i = c.execute(SQL["create_todo"], (chat_key,title,due_at,due_at if all_day else due_at-900,all_day,raw_time_expr,
-                 task_id,priority,confidence,t,t,rrule)).lastrowid
+                 task_id,priority,confidence,t,t,rrule,due_at if rrule else None)).lastrowid
         self.changed()
         return i
 
@@ -190,17 +188,24 @@ class Database:
             args = [status,now,now if status == "done" else None]
             prior = c.execute("SELECT * FROM todos WHERE chat_key=? AND id=?", (chat_key,i)).fetchone()
             if prior and prior["rrule"] and status == "done":
-                following = next_occurrence(prior,local_dt or datetime.fromtimestamp(now).astimezone())
-                updates += ",due_at=?,remind_at=?"
-                args = ["open",now,None,following,following-(0 if prior["all_day"] else 900)]
+                dt = local_dt or datetime.fromtimestamp(now).astimezone()
+                rule, due, all_day = recurrence(prior, dt.tzinfo)
+                following = next_occurrence(rule, due, all_day, dt)
+                if now < prior["due_at"] and c.execute(
+                        "SELECT 1 FROM deliveries WHERE dedupe_key=?", (f"roll:{i}:{prior['seq']-1}:catchup",)).fetchone():
+                    following = prior["due_at"]  # Acknowledge the delivered occurrence before the next is due.
+                updates += ",rrule_due_at=NULL,rrule_all_day=NULL"
+                if following is None:
+                    updates += ",rrule=''"
+                else:
+                    updates += ",rrule_anchor_at=coalesce(rrule_anchor_at,due_at),due_at=?,remind_at=?,all_day=?"
+                    args = ["open",now,None,following,following-(0 if all_day else 900),all_day]
             if parsed and parsed.rrule:
-                updates += ",rrule=?"
-                args.append(parsed.rrule)
-            elif parsed and prior and prior["rrule"] and not prior["all_day"] and "BYHOUR=" not in prior["rrule"]:
-                # Anchor legacy timed rules before moving this occurrence.
-                due = datetime.fromtimestamp(prior["due_at"],local_dt.tzinfo if local_dt else None)
-                updates += ",rrule=?"
-                args.append(prior["rrule"]+f";BYHOUR={due.hour};BYMINUTE={due.minute};BYSECOND=0")
+                updates += ",rrule=?,rrule_anchor_at=?,rrule_due_at=NULL,rrule_all_day=NULL"
+                args.extend([parsed.rrule,int(parsed.due.timestamp())])
+            elif parsed and prior and prior["rrule"]:
+                updates += (",rrule_anchor_at=coalesce(rrule_anchor_at,due_at),"
+                            "rrule_due_at=coalesce(rrule_due_at,due_at),rrule_all_day=coalesce(rrule_all_day,all_day)")
             if parsed:
                 updates += ",due_at=?,remind_at=?,all_day=?,raw_time_expr=?,confidence=?"
                 args.extend([int(parsed.due.timestamp()),parsed.remind_at,parsed.all_day,expr,parsed.confidence])

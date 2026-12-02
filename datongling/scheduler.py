@@ -3,7 +3,10 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from .db import SQL, next_occurrence
+from .db import SQL
+from .recurrence.rules import next_occurrence, recurrence
+
+REMINDER_WINDOW = 2 * 60 * 60
 
 def guarded_loop(step):
     async def run(*args):
@@ -39,7 +42,7 @@ class Scheduler:
             db.one(SQL["expire_waiting"], (now, now),write=True)
             for r in db.rows(SQL["ready_reminders"], (now,)):
                 age = now - r["due_at"]
-                stage = 4 if age > 7200 else 3 if age >= 1800 and r["priority"] == "high" else 2 if age >= 0 else 1
+                stage = 4 if age > REMINDER_WINDOW else 3 if age >= 1800 and r["priority"] == "high" else 2 if age >= 0 else 1
                 if stage < r["notified_stage"]:
                     continue
                 prefix = f"rem:todo{r['id']}:seq{r['seq']}:stage"
@@ -63,10 +66,26 @@ class Scheduler:
 
             midnight = dt.replace(hour=0,minute=0,second=0,microsecond=0)
             for row in db.rows("SELECT * FROM todos WHERE rrule!='' AND status='open' AND due_at<?",(midnight.timestamp(),)):
-                following = next_occurrence(row,dt)
-                db.enqueue_delivery(f"roll:{row['id']}:{row['seq']}",row["chat_key"],f"漏期提醒 #{row['id']} {row['title']}，已顺延")
-                db.one("UPDATE todos SET due_at=?,remind_at=?,seq=seq+1,updated_at=?,notified_stage=0 WHERE id=?",
-                       (following,following-(0 if row["all_day"] else 900),now,row["id"]),write=True)
+                if not row["all_day"] and now-row["due_at"] <= REMINDER_WINDOW:
+                    continue  # The usual reminder path still handles a due time just before midnight.
+                rule, due, all_day = recurrence(row, self.zone)
+                following = next_occurrence(rule, due, all_day, dt)
+                latest = rule.before(dt, inc=True) if not all_day else None
+                key = f"roll:{row['id']}:{row['seq']}"
+                label = f"漏期提醒 #{row['id']} {row['title']}"
+                if latest is not None and latest > due and now-latest.timestamp() <= REMINDER_WINDOW:
+                    label = f"【补发原定 {latest:%H:%M} 提醒】到点提醒 #{row['id']} {row['title']}"
+                    key += ":catchup"
+                else:
+                    label += "，已顺延" if following is not None else "，周期已结束"
+                db.enqueue_delivery(key,row["chat_key"],label,task_id=row["task_id"])
+                if following is None:
+                    db.one("""UPDATE todos SET status='done',rrule='',rrule_due_at=NULL,rrule_all_day=NULL,
+                              seq=seq+1,updated_at=?,completed_at=? WHERE id=?""", (now,now,row["id"]),write=True)
+                else:
+                    db.one("""UPDATE todos SET rrule_anchor_at=coalesce(rrule_anchor_at,due_at),rrule_due_at=NULL,
+                              rrule_all_day=NULL,due_at=?,remind_at=?,all_day=?,seq=seq+1,updated_at=?,notified_stage=0
+                              WHERE id=?""", (following,following-(0 if all_day else 900),all_day,now,row["id"]),write=True)
 
         evening = datetime.combine(dt.date(),datetime.strptime(self.cfg["briefing"]["evening"],"%H:%M").time(),self.zone)
         if not self.startup_backup_checked or 0 <= now-evening.timestamp() < 7200:
@@ -106,6 +125,9 @@ class Scheduler:
                     raise ConnectionError("渠道未连接")
                 async with asyncio.timeout(45):
                     receipt = await self.adapters[channel].send(row)
+        except asyncio.CancelledError:
+            self.db.finish_delivery(row["dedupe_key"], row["attempts"], "unknown", json.dumps(receipt), self.now())
+            raise
         except (ConnectionError,DeliveryRejected):
             outcome = "retry"
         except (FileNotFoundError, ValueError):

@@ -2,6 +2,7 @@ import hashlib, html, os, re
 from contextlib import contextmanager
 from datetime import date
 from dataclasses import dataclass
+from itertools import chain, zip_longest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -20,6 +21,7 @@ from openpyxl.utils import get_column_letter
 from .exporter import markdown
 from .config import ASSETS, safe_data_path
 from .schemas import DocBlock, DocIR, DocTable
+from .templates import excel_value, fill_template, xml_text
 
 BLUE = "1E3A5F"
 FONT = ASSETS / "fonts/NotoSansSC-Regular-GB.ttf"
@@ -55,7 +57,7 @@ def docx_file(path, ir, cfg):
     doc.styles["Normal"].paragraph_format.line_spacing = 1.35
     def paragraph(text, style=None, bold=False):
         p = doc.add_paragraph(style=style)
-        run = p.add_run(text)
+        run = p.add_run(xml_text(text))
         run.bold = True if bold else None
         font(run)
         return p
@@ -70,7 +72,7 @@ def docx_file(path, ir, cfg):
                 if not i:
                     record._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
                 for cell, text in zip(record.cells, row, strict=True):
-                    run = cell.paragraphs[0].add_run(text)
+                    run = cell.paragraphs[0].add_run(xml_text(text))
                     font(run)
                     fill = BLUE if not i else ("EAF0F6" if i%2 else "FFFFFF")
                     cell._tc.get_or_add_tcPr().append(element("shd",fill=fill))
@@ -92,10 +94,11 @@ def xlsx_file(path, ir):
     book = Workbook()
     book.remove(book.active)
     for tab in ir.tabs:
-        sheet = book.create_sheet(re.sub(r"[\\/*?:\[\]]", "_", tab.name)[:31] or "Sheet")
-        sheet.append([c.name for c in tab.columns])
-        for row in tab.rows:
-            sheet.append(row)
+        sheet = book.create_sheet(re.sub(r"[\\/*?:\[\]]", "_", xml_text(tab.name))[:31] or "Sheet")
+        rows = chain(([c.name for c in tab.columns],), tab.rows)
+        for index, row in enumerate(rows, 1):
+            sheet.append([excel_value(value, sheet.title, f"{get_column_letter(col)}{index}")
+                          for col, value in enumerate(row, 1)])
         sheet.freeze_panes = "A2"
         sheet.auto_filter.ref = sheet.dimensions
         for i, column in enumerate(tab.columns, 1):
@@ -140,6 +143,18 @@ class BusinessPDF(FPDF):
         self.set_font("Report", size=9)
         self.cell(0, 8, f"第 {self.page_no()} / {{nb}} 页", align="C")
 
+def pdf_table_rows(pdf, row, line_height, padding, limit):
+    width = pdf.epw / len(row)
+    chunks, height = [], 1
+    for text in row:
+        text = xml_text(text)
+        lines = pdf.multi_cell(width, line_height, text, padding=padding,
+                               wrapmode="CHAR", dry_run=True, output="LINES")
+        height = max(height, min(len(lines), limit))
+        chunks.append([text] if len(lines) <= limit else
+                      ["\n".join(lines[i:i+limit]) for i in range(0, len(lines), limit)])
+    return zip_longest(*chunks, fillvalue=""), height
+
 def pdf_file(path, ir, cfg):
     wide = any(b.kind=="table" and len(b.headers)>6 for b in blocks(ir))
     pdf = BusinessPDF(orientation="L" if wide else "P")
@@ -151,21 +166,28 @@ def pdf_file(path, ir, cfg):
     pdf.set_font("Report", size=11)
     pdf.set_auto_page_break(True, margin=18)
     pdf.add_page()
+    line_height, padding = 5, 1
+    page_lines = int((pdf.eph - 4 * padding) / line_height) - 1
     for b in [DocBlock(kind="heading", text=ir.title), *blocks(ir)]:
         if b.kind == "table":
             for start in range(0,len(b.headers),12):
                 with pdf.table(headings_style=FontFace(color="#FFFFFF", fill_color="#"+BLUE),
-                               padding=1, line_height=5, wrapmode="CHAR", text_align="LEFT") as table:
-                    for row in [b.headers, *b.rows]:
-                        table.row(row[start:start+12])
+                               padding=padding, line_height=line_height, wrapmode="CHAR", text_align="LEFT") as table:
+                    header, height = pdf_table_rows(pdf, b.headers[start:start+12], line_height, padding, page_lines-1)
+                    for part in header:
+                        table.row(part)
+                    for row in b.rows:
+                        parts, _ = pdf_table_rows(pdf, row[start:start+12], line_height, padding, page_lines-height)
+                        for part in parts:
+                            table.row(part)
         else:
             heading = b.kind == "heading"
             if heading:
-                pdf.start_section(b.text, level=max(0,b.level-1), strict=False)
+                pdf.start_section(xml_text(b.text), level=max(0,b.level-1), strict=False)
             pdf.set_font("Report", size=15 if heading else 11)
             pdf.set_text_color("#"+BLUE if heading else "#252C36")
             for line in (["• "+s for s in b.items] if b.kind == "list" else [b.text]):
-                pdf.multi_cell(0, 8, line, new_x="LMARGIN", new_y="NEXT", wrapmode="CHAR")
+                pdf.multi_cell(0, 8, xml_text(line), new_x="LMARGIN", new_y="NEXT", wrapmode="CHAR")
     pdf.output(path)
 
 def markup(ir, fmt):
@@ -202,7 +224,7 @@ def pptx_file(path, ir, cfg, day):
         fill.fore_color.rgb = Color.from_string(color)
     def write(frame,text,size,color):
         frame.word_wrap = True
-        frame.text = text
+        frame.text = xml_text(text)
         for para in frame.paragraphs:
             for run in para.runs:
                 run.font.name,run.font.size,run.font.color.rgb = family,Pt(size),Color.from_string(color)
@@ -304,7 +326,6 @@ def stage(cfg, ir, task, ver, day: date):
             name = f"{day:%Y%m%d}_{title}_T{task:03d}_v{ver}.{fmt}"
             path = safe_data_path(root, Path(folder)/name)
             if template and fmt==native:
-                from .templates import fill_template
                 preview,warning = fill_template(root,ir,path,"pdf" in formats)
             elif fmt=="pptx":
                 pptx_file(path,ir,cfg,day)

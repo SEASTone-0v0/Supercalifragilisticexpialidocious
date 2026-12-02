@@ -51,7 +51,7 @@ AND status='running' AND lease_token=? AND lease_until>? RETURNING latest_ver
 
 -- create_todo
 INSERT INTO todos(chat_key,title,due_at,remind_at,all_day,raw_time_expr,
-task_id,priority,confidence,created_at,updated_at,rrule,uid) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'')
+task_id,priority,confidence,created_at,updated_at,rrule,rrule_anchor_at,uid) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'')
 
 -- record_todo_event
 INSERT INTO events(todo_id,date_local,time_local,kind,dedupe_key,markdown_line,

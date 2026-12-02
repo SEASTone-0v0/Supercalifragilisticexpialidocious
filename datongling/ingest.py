@@ -231,15 +231,19 @@ def extract_zip(path,name,image_limit):
     with ZipFile(path) as archive, TemporaryDirectory() as folder:
         for item in archive.infolist():
             label = item.filename
-            if not item.flag_bits & 0x800:
-                try:
-                    label = label.encode("cp437").decode("gb18030")
-                except UnicodeError:
-                    pass
+            if not item.flag_bits & 0x800 and label == item.orig_filename.replace(os.sep, "/"):
+                raw_name = item.orig_filename.encode("cp437")
+                for encoding in ("utf-8", "gb18030"):
+                    try:
+                        label = raw_name.decode(encoding)
+                        break
+                    except UnicodeDecodeError:
+                        pass
             member = PureWindowsPath(label)
-            if (item.is_dir() or member.anchor or ".." in member.parts or ":" in label
+            if (label.endswith(("/", "\\")) or member.anchor or ".." in member.parts or ":" in label or "\0" in item.orig_filename
                     or "__MACOSX" in member.parts or member.name==".DS_Store" or member.suffix.lower()==".zip"):
                 continue
+            label = member.as_posix()
             if count >= 30 or item.file_size > limit-used:
                 continue
             count += 1

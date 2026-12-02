@@ -1,4 +1,5 @@
 import asyncio, base64, json, re, os, signal, subprocess, time
+from contextlib import nullcontext, suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.request import getproxies, proxy_bypass
@@ -83,26 +84,27 @@ def agent_text(cli, stdout):
 async def run_hidden(executable, args, folder, env, stdin, timeout):
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     pipe = asyncio.subprocess.PIPE
+    windows = os.name == "nt"
+    if windows:
+        from .platforms.winjob import cli_job, taskkill_tree
     proc = await asyncio.create_subprocess_exec(executable, *args, cwd=folder, env=env,
-        stdin=pipe, stdout=pipe, stderr=pipe, creationflags=flags, start_new_session=os.name != "nt")
-    io = asyncio.create_task(proc.communicate(stdin))
+        stdin=pipe, stdout=pipe, stderr=pipe, creationflags=flags | (0x4 if windows else 0),
+        start_new_session=not windows)
+    transport = proc._transport
     try:
-        stdout, stderr = await asyncio.wait_for(asyncio.shield(io), timeout)
-    except (TimeoutError, asyncio.CancelledError):
-        if os.name == "nt":
-            killer = await asyncio.create_subprocess_exec("taskkill", "/T", "/F", "/PID", str(proc.pid),
-                creationflags=flags, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            await killer.wait()
-        else:
+        with cli_job(transport, proc.pid) if windows else nullcontext(False) as attached:
             try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        try:
-            await asyncio.wait_for(io, timeout=5)
-        except TimeoutError:
-            pass
-        raise
+                async with asyncio.timeout(timeout):
+                    stdout, stderr = await proc.communicate(stdin)
+            except (TimeoutError, asyncio.CancelledError):
+                if windows and not attached:
+                    await taskkill_tree(proc.pid)
+                elif not windows:
+                    with suppress(ProcessLookupError):
+                        os.killpg(proc.pid, signal.SIGKILL)
+                raise
+    finally:
+        transport.close()
     if proc.returncode:
         raise OSError(f"Agent 退出码 {proc.returncode}")
     return stdout, stderr
