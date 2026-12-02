@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {homedir} from "node:os";
 import {randomUUID} from "node:crypto";
+import {boardGate} from "./board.js";
 import {backupWriter,dayKey} from "./backup.js";
 import {canonical,digest,ingestGate,matches,workspace,writeTargets} from "./guards.js";
 
@@ -22,10 +23,16 @@ export function accountStream(options,next,budget,emit) {
     const rates=budget.rates?.[options.provider+"/"+options.model] ?? budget.rates?.[options.provider];
     const fields=["inputTokens","outputTokens","cacheReadTokens","cacheWriteTokens"];
     const counts=Object.fromEntries(fields.map(k=>[k,usage?.[k] ?? 0]));
-    const billable=usage && fields.every(k=>!counts[k] || Number.isFinite(rates?.[k]));
+    const prices = {
+      inputTokens: rates?.inputTokens ?? rates?.inPerMTokCNY,
+      outputTokens: rates?.outputTokens ?? rates?.outPerMTokCNY,
+      cacheReadTokens: rates?.cacheReadTokens ?? rates?.cacheReadPerMTokCNY,
+      cacheWriteTokens: rates?.cacheWriteTokens ?? rates?.cacheWritePerMTokCNY
+    };
+    const billable=usage && fields.every(k=>!counts[k] || Number.isFinite(prices[k]));
     let costCNY=null;
     if(usage && budget.subscriptionProviders?.includes(options.provider)) costCNY=0;
-    else if(billable) costCNY=fields.reduce((n,k)=>n+counts[k]*(rates?.[k] ?? 0),0)/1e6;
+    else if(billable) costCNY=fields.reduce((n,k)=>n+counts[k]*(prices[k] ?? 0),0)/1e6;
     emit({kind:costCNY===null?"host-llm-unpriced":"host-llm",run_id,exit_code:null,timed_out:false,
       ok:finish ? !["error","aborted","failure"].includes(finish) : null,provider:options.provider,
       model:options.model,usage:usage ? counts : null,finish:finish ?? null,costCNY});
@@ -68,6 +75,8 @@ export function apply(ctx,config){
         const reason=ingestGate(cfg,home,args,cwd ?? process.cwd());
         if(reason) return deny(reason);
       }
+      const boardReason=boardGate(name,args,home,cfg);
+      if(boardReason) return deny(boardReason);
       const targets=writeTargets(name,args,cwd ?? process.cwd());
       const origin=cwd && workspace(cfg,canonical(cwd));
       for(const file of targets){
@@ -82,7 +91,8 @@ export function apply(ctx,config){
       if(session){
         const id=sessionKey(session), bucket=sessions.get(id) ?? new Map();
         sessions.set(id,bucket);
-        const target=targets.join("\n") || canonical(path.resolve(cwd ?? ".",args.path ?? args.file_path ?? "."));
+        const fileArg=args.path ?? args.file_path ?? args.filePath;
+        const target=targets.join("\n") || canonical(path.resolve(cwd ?? ".",typeof fileArg==="string" ? fileArg : "."));
         const key=JSON.stringify([name,target]), last=bucket.get(key), opts=cfg.guard.breaker;
         if(last && Date.now()-last.time >= opts.ttlMin*60000) bucket.delete(key);
         else if(last && last.count>=opts.threshold) return deny("circuit-open");

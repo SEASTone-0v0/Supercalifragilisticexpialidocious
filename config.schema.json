@@ -252,6 +252,13 @@
         },
         "timezone": {
           "type": "string"
+        },
+        "externalPreholdCNY": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "minimum": 0
+          }
         }
       },
       "required": [
@@ -302,6 +309,14 @@
           "items": {
             "type": "string"
           }
+        },
+        "staleDays": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "snapshotPath": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "required": [

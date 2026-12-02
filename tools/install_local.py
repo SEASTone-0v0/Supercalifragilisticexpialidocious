@@ -35,6 +35,8 @@ def validate(value, spec):
              "boolean": bool, "string": str}
     if not isinstance(value, types[spec["type"]]) or (type(value) is bool and spec["type"] != "boolean"):
         raise ValueError("invalid config type")
+    if "enum" in spec and value not in spec["enum"]:
+        raise ValueError("invalid config choice")
     if isinstance(value, dict):
         if not set(spec.get("required", [])) <= value.keys():
             raise ValueError("missing config field")
@@ -50,6 +52,13 @@ def validate(value, spec):
         raise ValueError("empty field")
     elif isinstance(value, (int, float)) and not spec.get("minimum", value) <= value <= spec.get("maximum", value):
         raise ValueError("config value outside limits")
+
+
+def validate_bundle(folder):
+    pkg = json.loads((folder/"package.json").read_bytes())
+    if (pkg.get("type") != "module" or not (folder/pkg["main"]).is_file()
+            or not (folder/pkg["dsh"]["bundle"]["patch"]).is_file()):
+        raise ValueError("incomplete plugin bundle")
 
 
 def run(args):
@@ -68,6 +77,8 @@ def run(args):
                         print("init", dest.relative_to(home))
                     else:
                         atomic(dest, src.read_bytes())
+            if not args.dry_run:
+                validate(json.loads((home/"config.json").read_bytes()), json.loads((ROOT/"config.schema.json").read_bytes()))
             return
         validate(json.loads((home/"config.json").read_bytes()), json.loads((ROOT/"config.schema.json").read_bytes()))
         receipt = home/"installation.json"
@@ -90,6 +101,7 @@ def run(args):
                         or (linked and path.resolve() != Path(old["generation"])/name)
                         or manifest(path) != old["hashes"][name]):
                     raise ValueError("installed bundle changed or missing")
+                validate_bundle(path)
             elif os.path.lexists(path):
                 raise ValueError("unmanaged bundle exists")
         if args.dry_run:
@@ -110,6 +122,7 @@ def run(args):
                     for src, name in zip(PLUGINS, names):
                         bundle = generation/name
                         shutil.copytree(ROOT/src, bundle, ignore=shutil.ignore_patterns("test*", "__pycache__"))
+                        validate_bundle(bundle)
                         patch = bundle/"cordis.patch.yml"
                         with patch.open("a", encoding="utf-8") as f:
                             f.write("      config:\n        chiefHome: " + json.dumps(str(home)) + "\n")

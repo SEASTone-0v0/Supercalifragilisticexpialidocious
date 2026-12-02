@@ -10,6 +10,9 @@ import {digest} from "./guards.js";
 function fixture(t) {
   const home=fs.mkdtempSync(path.join(os.tmpdir(),"watch-"));
   t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+  const previous=process.env.DSH_CHIEF_HOME;
+  process.env.DSH_CHIEF_HOME=home;
+  t.after(()=>{if(previous===undefined) delete process.env.DSH_CHIEF_HOME; else process.env.DSH_CHIEF_HOME=previous;});
   const cfg=JSON.parse(fs.readFileSync(new URL("../../config.example.json",import.meta.url)));
   const work=path.join(home,"work"), other=work+"2";
   for(const root of [work,other]) fs.mkdirSync(root);
@@ -31,6 +34,10 @@ test("canonical workspace, protected targets and shell redirections",async t=>{
     assert.equal((await write(p,work)).reason,"cross-workspace");
   assert.equal((await write(path.join(work,"画像","file"),other)).reason,"protected-path");
   assert.equal((await pre(exec("bash",{command:'echo x > "'+path.join(other,"file")+'"'}))).reason,"cross-workspace");
+  for(const tool of ["ops_write_file","ops_edit_file"]) {
+    assert.equal((await pre(exec(tool,{file_path:path.join(other,"file")}))).reason,"cross-workspace");
+  }
+  assert.equal((await pre(exec("pwsh",{command:'Set-Content "'+path.join(other,"file")+'" x'}))).reason,"cross-workspace");
   assert.equal((await write("new/file",work)).kind,"allow");
 });
 test("two failures isolate session, denials persist, real user turn resets",async t=>{
@@ -84,4 +91,17 @@ test("stream passes each chunk, bills final usage and records missing usage",asy
   assert.deepEqual(observed,chunks);assert.equal(rows[0].costCNY,6/1e6);assert.equal(rows[0].finish,"stop");
   assert.equal(accountStream(opts,()=>1,budget,r=>rows.push(r)),1);assert.equal(rows[1].costCNY,null);
   assert.equal(dayKey(new Date("2026-01-01T23:00:00Z"),"Asia/Shanghai"),"2026-01-02");
+});
+
+test("board changes merge snapshots and preserve partial or child extensions",async t=>{
+  const {home,pre,exec}=fixture(t);
+  fs.writeFileSync(path.join(home,"board-snapshot.json"),JSON.stringify({tasks:[
+    {id:"parent",tags:["已验收"],receipt:"OK"},{id:"child",parentId:"parent"}
+  ]}));
+  const check=args=>pre(exec("task_board_update",{status:"done",...args}));
+  assert.equal((await check({id:"parent"})).kind,"allow");
+  assert.equal((await check({id:"parent",patch:{tags:["待决策","已验收"]}})).kind,"deny");
+  assert.equal((await check({id:"parent",receipt:" "})).kind,"deny");
+  assert.equal((await check({id:"child"})).kind,"allow");
+  assert.equal((await check({extension:{x:1}})).kind,"allow");
 });

@@ -74,3 +74,15 @@ class Tools(unittest.TestCase):
         self.assertEqual(cmd("git", "commit", "-qm", "first"), 0)
         self.assertEqual(cmd("git", "commit", "-qam", "second"), 0)
         self.assertEqual(cmd(*check, "--history"), 1)
+
+    def test_invalid_guard_configuration_cannot_replace_installed_bundles(self):
+        import json
+        self.install("init")
+        self.install("sync", "--dsh-plugins-dir", str(self.dest), "--mode", "copy")
+        before = (self.home/"installation.json").read_bytes()
+        path = self.home/"config.json"
+        cfg = json.loads(path.read_bytes())
+        cfg["guard"]["crossWorkspaceWrite"] = "permissive"
+        path.write_text(json.dumps(cfg))
+        self.install("sync", expected=1)
+        self.assertEqual(before, (self.home/"installation.json").read_bytes())
