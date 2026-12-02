@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-workflow-model-routing
+      name: '@local/dsh-workflow-model-routing'

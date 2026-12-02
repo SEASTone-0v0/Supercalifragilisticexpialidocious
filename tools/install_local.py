@@ -1,0 +1,160 @@
+"""Initialize a private home and install three DSH plugin bundles."""
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+
+from local_io import atomic, locked
+
+ROOT = Path(__file__).resolve().parents[1]
+PLUGINS = ("runtime-components/dsh-chief-identity", "runtime-components/dsh-global-watch",
+           "components/model-routing")
+
+
+def manifest(folder):
+    return {p.relative_to(folder).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in folder.rglob("*") if p.is_file()}
+
+
+def remove(path):
+    if os.path.isjunction(path):
+        path.rmdir()
+    elif path.is_symlink():
+        path.unlink()
+    elif path.exists():
+        shutil.rmtree(path)
+
+
+def validate(value, spec):
+    types = {"object": dict, "array": list, "integer": int, "number": (int, float),
+             "boolean": bool, "string": str}
+    if not isinstance(value, types[spec["type"]]) or (type(value) is bool and spec["type"] != "boolean"):
+        raise ValueError("invalid config type")
+    if isinstance(value, dict):
+        if not set(spec.get("required", [])) <= value.keys():
+            raise ValueError("missing config field")
+        for key, item in value.items():
+            child = spec.get("properties", {}).get(key, spec.get("additionalProperties"))
+            if not child:
+                raise ValueError("unknown config field")
+            validate(item, child)
+    elif isinstance(value, list):
+        for item in value:
+            validate(item, spec["items"])
+    elif isinstance(value, str) and len(value) < spec.get("minLength", 0):
+        raise ValueError("empty field")
+    elif isinstance(value, (int, float)) and not spec.get("minimum", value) <= value <= spec.get("maximum", value):
+        raise ValueError("config value outside limits")
+
+
+def run(args):
+    home = Path(os.environ.get("DSH_CHIEF_HOME", Path.home()/".dsh-chief")).resolve()
+    if home.is_relative_to(ROOT) and home != ROOT/"local":
+        raise ValueError("choose an external home or local/")
+    with contextlib.nullcontext() if args.dry_run else locked(home):
+        if args.command == "init":
+            sources = [(ROOT/"config.example.json", home/"config.json")]
+            templates = ROOT/"templates"
+            for p in templates.rglob("*.example.md"):
+                sources.append((p, home/p.relative_to(templates).with_suffix("").with_suffix(".md")))
+            for src, dest in sources:
+                if not dest.exists():
+                    if args.dry_run:
+                        print("init", dest.relative_to(home))
+                    else:
+                        atomic(dest, src.read_bytes())
+            return
+        validate(json.loads((home/"config.json").read_bytes()), json.loads((ROOT/"config.schema.json").read_bytes()))
+        receipt = home/"installation.json"
+        old = json.loads(receipt.read_bytes()) if receipt.exists() else {}
+        location = args.dsh_plugins_dir or old.get("dir")
+        if not location:
+            raise ValueError("supply --dsh-plugins-dir")
+        dest = Path(location).resolve()
+        if (dest.is_relative_to(ROOT) or dest.is_relative_to(home) or home.is_relative_to(dest)
+                or (old and old["dir"] != str(dest))):
+            raise ValueError("conflicting install location")
+        if args.command == "verify" and not old:
+            raise ValueError("no installation receipt")
+        names = [Path(src).name for src in PLUGINS]
+        for name in names:
+            path = dest/name
+            if old:
+                linked = os.path.isjunction(path) or path.is_symlink()
+                if (not path.is_dir() or linked != (old["mode"] == "junction")
+                        or (linked and path.resolve() != Path(old["generation"])/name)
+                        or manifest(path) != old["hashes"][name]):
+                    raise ValueError("installed bundle changed or missing")
+            elif os.path.lexists(path):
+                raise ValueError("unmanaged bundle exists")
+        if args.dry_run:
+            for name in names:
+                print(args.command, name)
+            return
+        if args.command == "verify" or (args.command == "uninstall" and not old):
+            return
+        dest.mkdir(parents=True, exist_ok=True)
+        generation = None
+        moved, installed = [], []
+        with tempfile.TemporaryDirectory(prefix=".chief-", dir=dest) as scratch:
+            stage = Path(scratch)
+            try:
+                if args.command == "sync":
+                    generation = Path(tempfile.mkdtemp(prefix="bundle-", dir=home))
+                    hashes = {}
+                    for src, name in zip(PLUGINS, names):
+                        bundle = generation/name
+                        shutil.copytree(ROOT/src, bundle, ignore=shutil.ignore_patterns("test*", "__pycache__"))
+                        patch = bundle/"cordis.patch.yml"
+                        with patch.open("a", encoding="utf-8") as f:
+                            f.write("      config:\n        chiefHome: " + json.dumps(str(home)) + "\n")
+                        hashes[name] = manifest(bundle)
+                        target = stage/name
+                        if args.mode == "copy":
+                            shutil.copytree(bundle, target)
+                        elif os.name == "nt":
+                            import _winapi
+                            _winapi.CreateJunction(str(bundle), str(target))
+                        else:
+                            target.symlink_to(bundle, target_is_directory=True)
+                for name in names:
+                    if old:
+                        (dest/name).rename(stage/("old-"+name))
+                        moved.append(name)
+                    if generation:
+                        (stage/name).rename(dest/name)
+                        installed.append(name)
+                if generation:
+                    state = dict(dir=str(dest), generation=str(generation), mode=args.mode, hashes=hashes)
+                    atomic(receipt, json.dumps(state).encode())
+                else:
+                    receipt.unlink()
+            except BaseException:
+                for name in reversed(installed):
+                    remove(dest/name)
+                for name in reversed(moved):
+                    (stage/("old-"+name)).rename(dest/name)
+                if generation:
+                    remove(generation)
+                raise
+        if old:
+            prior = Path(old["generation"])
+            if prior.parent == home and prior.name.startswith("bundle-"):
+                remove(prior)
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("command", choices=["init", "sync", "verify", "uninstall"])
+    p.add_argument("--dsh-plugins-dir")
+    p.add_argument("--mode", choices=["junction", "copy"], default="junction")
+    p.add_argument("--dry-run", action="store_true")
+    try:
+        run(p.parse_args())
+    except (OSError, ValueError, KeyError) as e:
+        sys.exit(str(e) if isinstance(e, ValueError) else "local installation failed")

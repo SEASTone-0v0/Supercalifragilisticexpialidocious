@@ -1,0 +1,80 @@
+{
+  "identity": {
+    "assistantName": "",
+    "callUser": ""
+  },
+  "workspaces": {
+    "chief": "chief",
+    "roots": {}
+  },
+  "routing": {
+    "tiers": {
+      "fast": [
+        {
+          "provider": "example-provider",
+          "model": "fast-model"
+        }
+      ],
+      "code": [
+        {
+          "provider": "example-provider",
+          "model": "code-model"
+        }
+      ],
+      "deep": [
+        {
+          "provider": "example-provider",
+          "model": "deep-model"
+        }
+      ]
+    },
+    "fallbackOn": [
+      "429",
+      "503",
+      "model_not_found",
+      "timeout"
+    ],
+    "startTimeoutSec": 30
+  },
+  "guard": {
+    "protectedPaths": [
+      "chief:画像"
+    ],
+    "sensitivePaths": [
+      "chief:画像"
+    ],
+    "sensitiveTerms": [],
+    "breaker": {
+      "threshold": 2,
+      "ttlMin": 30
+    },
+    "backup": {
+      "ttlDays": 14,
+      "maxMB": 200,
+      "dedupMin": 10
+    }
+  },
+  "hindsight": {
+    "enabled": false
+  },
+  "budget": {
+    "dailyLimitCNY": 0,
+    "rates": {},
+    "subscriptionProviders": [],
+    "timezone": "Asia/Shanghai"
+  },
+  "injection": {
+    "identityBytes": 768,
+    "handoffBytes": 2304,
+    "habitsBytes": 2304,
+    "indexBytes": 768
+  },
+  "board": {
+    "acceptanceTags": [
+      "待验收",
+      "返工",
+      "待决策",
+      "已验收"
+    ]
+  }
+}

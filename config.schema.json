@@ -1,0 +1,317 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "identity": {
+      "type": "object",
+      "properties": {
+        "assistantName": {
+          "type": "string"
+        },
+        "callUser": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "assistantName",
+        "callUser"
+      ],
+      "additionalProperties": false
+    },
+    "workspaces": {
+      "type": "object",
+      "properties": {
+        "chief": {
+          "type": "string"
+        },
+        "roots": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "chief",
+        "roots"
+      ],
+      "additionalProperties": false
+    },
+    "routing": {
+      "type": "object",
+      "properties": {
+        "tiers": {
+          "type": "object",
+          "properties": {
+            "fast": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "reasoningEffort": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "provider",
+                  "model"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "code": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "reasoningEffort": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "provider",
+                  "model"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "deep": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "reasoningEffort": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "provider",
+                  "model"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "fast",
+            "code",
+            "deep"
+          ],
+          "additionalProperties": false
+        },
+        "fallbackOn": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "startTimeoutSec": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "tiers",
+        "fallbackOn",
+        "startTimeoutSec"
+      ],
+      "additionalProperties": false
+    },
+    "guard": {
+      "type": "object",
+      "properties": {
+        "protectedPaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sensitivePaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sensitiveTerms": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "breaker": {
+          "type": "object",
+          "properties": {
+            "threshold": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "ttlMin": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "threshold",
+            "ttlMin"
+          ],
+          "additionalProperties": false
+        },
+        "backup": {
+          "type": "object",
+          "properties": {
+            "ttlDays": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "maxMB": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "dedupMin": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "ttlDays",
+            "maxMB",
+            "dedupMin"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "protectedPaths",
+        "sensitivePaths",
+        "sensitiveTerms",
+        "breaker",
+        "backup"
+      ],
+      "additionalProperties": false
+    },
+    "hindsight": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "additionalProperties": false
+    },
+    "budget": {
+      "type": "object",
+      "properties": {
+        "dailyLimitCNY": {
+          "type": "number",
+          "minimum": 0
+        },
+        "rates": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "subscriptionProviders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "timezone": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "dailyLimitCNY",
+        "rates",
+        "subscriptionProviders",
+        "timezone"
+      ],
+      "additionalProperties": false
+    },
+    "injection": {
+      "type": "object",
+      "properties": {
+        "identityBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 768
+        },
+        "handoffBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2304
+        },
+        "habitsBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2304
+        },
+        "indexBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 768
+        }
+      },
+      "required": [
+        "identityBytes",
+        "handoffBytes",
+        "habitsBytes",
+        "indexBytes"
+      ],
+      "additionalProperties": false
+    },
+    "board": {
+      "type": "object",
+      "properties": {
+        "acceptanceTags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "acceptanceTags"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "identity",
+    "workspaces",
+    "routing",
+    "guard",
+    "hindsight",
+    "budget",
+    "injection",
+    "board"
+  ],
+  "additionalProperties": false
+}

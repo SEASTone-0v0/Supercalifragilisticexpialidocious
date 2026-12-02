@@ -1,0 +1,12 @@
+{
+  "name": "@local/dsh-workflow-model-routing",
+  "version": "2.6.4",
+  "private": true,
+  "type": "module",
+  "main": "./lib/index.js",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
