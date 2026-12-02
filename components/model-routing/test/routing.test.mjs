@@ -22,6 +22,23 @@ test("legacy names require migration",async()=>{
   for(const name of ["lead","implementer"]) await assert.rejects(run(name,assert.fail),/fast, code or deep/);
 });
 
+test("caller cancellation takes precedence over empty routing and a late success", async () => {
+  const stop = new Error("cancelled");
+  const events = [];
+  const aborted = AbortSignal.abort(stop);
+  const denied = {enabled:true,allowedModels:[]};
+  await assert.rejects(dispatch(routing,denied,"fast",{prompt:"test"},aborted,assert.fail,e=>events.push(e)),stop);
+  assert.deepEqual(events[0].tried,[]);
+
+  const controller = new AbortController();
+  await assert.rejects(dispatch(routing,undefined,"fast",{prompt:"test"},controller.signal,async () => {
+    controller.abort(stop);
+    return "late";
+  }, e=>events.push(e)),stop);
+  assert.equal(events[1].used,null);
+  assert.deepEqual(events[1].tried,[route("fast")]);
+});
+
 test("host errors without a start flag try the next candidate",async()=>{
   for(const error of [new Error("429"),new Error("HTTP 503"),new Error("model_not_found"),
     new Error('child route is not allowed for this Session'),new Error("timed out")]){

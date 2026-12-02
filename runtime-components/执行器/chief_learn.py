@@ -27,6 +27,8 @@ def check_sensitive(text, terms):
 
 
 def cell(value):
+    if value and ("<!--" in value or "-->" in value):
+        raise ValueError("table cells cannot contain HTML comment delimiters")
     if not value or not value.strip() or "|" in value or not value.isprintable():
         raise ValueError("expected a single nonempty table cell")
     return value.strip()
@@ -38,7 +40,7 @@ def save_lines(lines):
 
 def habit(args, home, terms):
     path = home/"habits.md"
-    lines = path.read_text(encoding="utf-8").splitlines()
+    lines = path.read_text(encoding="utf-8-sig").splitlines()
     category, trigger = cell(args.category), cell(args.trigger)
     key = (normalized(category), normalized(trigger))
     old = (key[0], normalized(cell(args.replace))) if isinstance(args.replace, str) else key
@@ -111,7 +113,7 @@ def playbook(args, home, terms):
     check_sensitive(text, terms)
     folder = home/"playbooks"
     index = folder/"INDEX.md"
-    entries = index.read_text(encoding="utf-8").splitlines()
+    entries = index.read_text(encoding="utf-8-sig").splitlines()
     prefix = f"- [{key}]({key}.md) "
     row = prefix + trigger
     matches = [i for i, line in enumerate(entries) if line.startswith(prefix)]

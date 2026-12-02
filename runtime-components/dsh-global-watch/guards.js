@@ -23,8 +23,15 @@ export function outboundTerm(args, terms) {
   collect(args);
   return terms.findIndex(term=>term && strings.some(s=>s.includes(term)));
 }
-export function canonical(input) {
-  let p = path.resolve(input);
+export function canonical(input, cwd = process.cwd()) {
+  const windows = process.platform === "win32";
+  if (windows && input.startsWith("\\??\\")) input = "\\\\?\\" + input.slice(4);
+  let p = path.resolve(cwd,input);
+  if (windows && !p.startsWith("\\\\?\\")) {
+    const {root} = path.parse(p);
+    const parts = p.slice(root.length).split("\\").map(part => part.replace(/[. ]+$/, ""));
+    p = root + parts.filter(Boolean).join("\\");
+  }
   const tail = [];
   for (;;) {
     try { fs.lstatSync(p); break; }
@@ -35,7 +42,7 @@ export function canonical(input) {
     }
   }
   const target = path.join(fs.realpathSync.native(p), ...tail);
-  return process.platform === "win32" ? target.toLowerCase() : target;
+  return windows ? target.toLowerCase() : target;
 }
 export function inside(root, p) {
   const rel = path.relative(root,p);
@@ -82,7 +89,7 @@ export function ingestGate(cfg,home,args,cwd) {
     const scan = (v,k) => {
       if (typeof v === "string") {
         if (["source_path","sourcePath","path","file_path","filePath","source"].includes(k)) {
-          const file = canonical(path.resolve(cwd,v));
+          const file = canonical(v,cwd);
           if (matches(cfg,cfg.guard.sensitivePaths,file)) blocked = true;
           const stat = fs.statSync(file,{throwIfNoEntry:false});
           if (stat?.isFile()) content.push(readSmallFile(file));
@@ -110,11 +117,11 @@ export function ingestGate(cfg,home,args,cwd) {
   } catch { return "ingest-check-failed"; }
 }
 export function writeTargets(name,args,cwd) {
+  const resolve = p => canonical(p,cwd);
   if (name === "str_replace_editor" && args.command === "view") return [];
   if (["str_replace_editor","write_file","edit_file","ops_edit_file","ops_write_file","delete_file","write","edit","remove_file"].includes(name)) {
-    return [canonical(path.resolve(cwd,args.path ?? args.file_path ?? args.filePath))];
+    return [resolve(args.path ?? args.file_path ?? args.filePath)];
   }
-  const resolve = p => canonical(path.resolve(cwd,p));
   if (name === "apply_patch") {
     const files = new Set();
     let updating = false;
@@ -136,7 +143,7 @@ export function writeTargets(name,args,cwd) {
   const add = token => {
     if (!token) return;
     const value = token.replace(/^["']|["']$/g,"");
-    if (!/^(?:\/dev\/null|nul|\$null)$/i.test(value)) files.push(canonical(path.resolve(base,value)));
+    if (!/^(?:\/dev\/null|nul|\$null)$/i.test(value)) files.push(canonical(value,base));
   };
   function collectCommand(words) {
     while (["sudo","command","then","do"].includes(words[0])) words.shift();

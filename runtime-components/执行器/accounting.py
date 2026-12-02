@@ -12,7 +12,7 @@ from local_io import atomic, locked
 
 def settings():
     home = Path(os.environ.get("DSH_CHIEF_HOME", Path.home()/".dsh-chief"))
-    return home, json.loads((home/"config.json").read_bytes())
+    return home, json.loads((home/"config.json").read_text(encoding="utf-8-sig"))
 
 
 def local_day(instant, zone):
@@ -50,9 +50,12 @@ def append_event(home, zone, event):
 
 
 def rows(home, day):
-    file = home/"logs"/(day.isoformat()+".jsonl")
+    yield from jsonl(home/"logs"/(day.isoformat()+".jsonl"))
+
+
+def jsonl(file):
     if file.exists():
-        with file.open(encoding="utf8") as stream:
+        with file.open(encoding="utf-8-sig") as stream:
             for line in stream:
                 try:
                     row = json.loads(line)

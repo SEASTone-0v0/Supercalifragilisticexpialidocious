@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import {apply,accountStream} from "./index.js";
 import {backupWriter,restoreBackup,dayKey} from "./backup.js";
-import {digest} from "./guards.js";
+import {canonical,digest} from "./guards.js";
 
 function fixture(t) {
   const home=fs.mkdtempSync(path.join(os.tmpdir(),"watch-"));
@@ -48,6 +48,26 @@ test("two failures isolate session, denials persist, real user turn resets",asyn
   assert.equal((await pre(exec("read_file",{path:"x"},undefined,"two"))).kind,"allow");
   hooks["session/event"]({id:"one"},{type:"user/message",data:{source:{kind:"user"}}});
   assert.equal((await pre(e())).kind,"allow");
+});
+test("Win32 trailing dots and spaces share the guard and backup target", {skip:process.platform!=="win32"}, async t=>{
+  const {home,work,other,exec,pre}=fixture(t);
+  const dir=path.join(work,"画像");
+  fs.mkdirSync(dir);
+  const file=path.join(dir,"example.txt"), alias=path.join(work,"画像. ","example.txt.");
+  fs.writeFileSync(file,"before");
+  assert.equal(canonical(alias),canonical(file));
+  assert.equal(canonical("画像\\..\\new.txt. ",work),canonical(path.join(work,"new.txt")));
+  const namespaced=path.toNamespacedPath(file+".");
+  for (const literal of [namespaced,"\\??\\"+namespaced.slice(4)]) {
+    assert.ok(canonical(literal).endsWith("example.txt."));
+  }
+  const write=(p,cwd)=>pre(exec("edit_file",{path:p},cwd));
+  assert.equal((await write(alias,other)).reason,"protected-path");
+  assert.equal((await write(alias,work)).kind,"allow");
+  const backups=path.join(home,"backups");
+  const day=path.join(backups,fs.readdirSync(backups)[0]);
+  const copy=fs.readdirSync(day).find(name=>!name.endsWith(".sha256"));
+  assert.equal(fs.readFileSync(path.join(day,copy),"utf8"),"before");
 });
 test("backup retention, dedup, collision and verified restore",t=>{
   const {home,work,cfg}=fixture(t), opts=cfg.guard.backup;

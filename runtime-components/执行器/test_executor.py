@@ -52,6 +52,16 @@ class Learning(unittest.TestCase):
         self.assertEqual(self.upsert("0", "--rule", "x"*2304), 3)
         self.assertEqual(self.upsert("0", "--rule", "changed"), 0)
 
+    def test_bom_first_habit_row_and_comment_delimiters(self):
+        self.habits.write_text("| 工作 | trigger | old |\n", encoding="utf-8-sig")
+        self.assertEqual(self.upsert("trigger", "--rule", "new"), 0)
+        before = "| 工作 | trigger | new |\n".encode()
+        self.assertEqual(self.habits.read_bytes(), before)
+        for marker in ("<!--", "-->"):
+            self.assertEqual(self.upsert("trigger", "--rule="+marker), 1)
+            self.assertEqual(self.cli("habit", "upsert", "--category", "工作", "--trigger="+marker, "--rule", "valid"), 1)
+        self.assertEqual(self.habits.read_bytes(), before)
+
     def test_playbook_registration(self):
         path = self.home/"draft.md"
         example = (self.home/"playbook.md").read_text(encoding="utf-8")
@@ -66,6 +76,11 @@ class Learning(unittest.TestCase):
             self.assertEqual(register(bad), 1)
         self.assertEqual(register(valid), 0)
         first = index.read_bytes()
+        entry = next(line for line in first.decode().splitlines() if line.startswith("- [example]"))
+        index.write_text(entry + "\n", encoding="utf-8-sig")
+        self.assertEqual(register("\ufeff" + valid), 0)
+        self.assertEqual(index.read_bytes(), (entry + "\n").encode())
+        index.write_bytes(first)
         self.assertEqual(register(valid), 0)
         self.assertEqual(index.read_bytes(), first)
         self.assertEqual((index.parent/"example.md").read_text(encoding="utf-8"), valid)
@@ -86,6 +101,126 @@ class Reconciliation(unittest.TestCase):
         subprocess.run([sys.executable,"-B",str(ROOT/"tools/install_local.py"),"init"],check=True)
         self.cfg=json.loads((self.home/"config.json").read_bytes())
         self.scan=runpy.run_path(str(HERE/"morning-scan.py"))["reconcile"]
+
+    def test_bom_config_event_and_runner_result(self):
+        from argparse import Namespace
+        import contextlib
+        from datetime import datetime, timezone
+        import io
+        import runner
+        from accounting import local_day, rows, settings
+        from unittest.mock import patch
+        config = self.home/"config.json"
+        config.write_text(json.dumps(self.cfg), encoding="utf-8-sig")
+        self.assertEqual(settings(), (self.home, self.cfg))
+        day = local_day(datetime.now(timezone.utc), self.cfg["budget"]["timezone"])
+        logs = self.home/"logs"
+        logs.mkdir()
+        first = {"kind": "host-llm", "costCNY": 1.25}
+        (logs/(str(day)+".jsonl")).write_text(json.dumps(first)+"\n", encoding="utf-8-sig")
+        raw = b'\xef\xbb\xbf{"type":"result","result":"ok","costCNY":0.5}\n{"type":"end"}\n'
+        cmd = [sys.executable, "-c", f"import sys; sys.stdout.buffer.write({raw!r})"]
+        args = Namespace(workdir=str(self.home), backend="kimi", prompt="test", allow_write=False, timeout=5)
+        with patch.object(runner, "cli_command", return_value=cmd), contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(runner.run(args), 0)
+        result = json.loads(output.getvalue())
+        self.assertEqual((result["result_text"], result["costCNY"]), ("ok", 0.5))
+        self.assertEqual(next(rows(self.home, day)), first)
+
+    def test_dashboard_metadata_and_privacy(self):
+        from accounting import local_day
+        from datetime import datetime, timedelta
+        now = datetime.fromisoformat("2026-03-09T16:30:00+00:00")
+        self.cfg["identity"].update(assistantName="Butler", callUser="never-display-owner")
+        self.cfg["guard"]["sensitiveTerms"] = ["sensitive-sample"]
+        (self.home/"denylist.txt").write_text("file-denied\n", encoding="utf-8-sig")
+        handoff = self.home/"handoff.md"
+        original = handoff.read_text(encoding="utf-8")
+        handoff.write_text(original.replace("## 活跃任务（≤3）\n", "## 活跃任务（≤3）\n"
+            "- SENSITIVE-SAMPLE near Q:\\Private folder\\note.md\n- file-denied and /var/local/hidden.md\n"
+            + "x"*100 + "\n- fourth line\n").replace("<!--auto:begin-->", "## Unrelated\nbody-marker\n<!--auto:begin-->"),
+            encoding="utf-8")
+        (self.home/"habits.md").write_text("| 类别 | 触发条件 | 规则 |\n| --- | --- | --- |\n| a | b | body-marker |\n",
+                                           encoding="utf-8-sig")
+        (self.home/"playbooks/a.md").write_text("body-marker", encoding="utf-8")
+        (self.home/"tombstone-ledger.json").write_text('{"tombstones":[{}]}', encoding="utf-8")
+        (self.home/"board-snapshot.json").write_text(json.dumps({"cards": [
+            {"id":"TASK-1","title":"file-denied " + "x"*100,"status":"done","tags":["待决策"],"body":"body-marker"},
+            {"id":"sensitive-sample","title":r"Notes \\server\hidden.md","status":"running","receipt":"body-marker"}
+        ]}), encoding="utf-8")
+        logs = self.home/"logs"
+        logs.mkdir()
+        def append(path, at, **row):
+            with path.open("a", encoding="utf-8") as file:
+                file.write(json.dumps(dict(at=at.isoformat(), **row)) + "\n")
+        for hours, cost in [(0, 2.5), (48, 1.0), (170, 99)]:
+            at = now-timedelta(hours=hours)
+            day = local_day(at, self.cfg["budget"]["timezone"])
+            append(logs/(str(day)+".jsonl"), at, kind="host-llm", costCNY=cost)
+        today = local_day(now, self.cfg["budget"]["timezone"])
+        append(logs/(str(today)+".jsonl"), now, kind="external-settle", ok=True, backend="kimi",
+               run_id="abcdefgh1234", duration_ms=3, exit_code=0, costCNY=0, result_text="body-marker")
+        routes = logs/"routing.jsonl"
+        append(routes, now, tier="code", tried=[{}, {}], fallbackReason="timeout")
+        append(routes, now-timedelta(hours=25), tier="code", tried=[{}])
+        output = self.home/"custom"/"data.js"
+        self.scan(self.home, self.cfg, now, board_js=output)
+        self.assertFalse((self.home/"board-data.js").exists())
+        raw = output.read_text(encoding="utf-8")
+        self.assertTrue(raw.startswith("window.DSH_BOARD_DATA = ") and raw.endswith(";\n"))
+        data = json.loads(raw.removeprefix("window.DSH_BOARD_DATA = ").removesuffix(";\n"))
+        serialized = json.dumps(data, ensure_ascii=False).lower()
+        for value in ("sensitive-sample", "file-denied", "body-marker", "never-display-owner",
+                      "calluser", "private folder", "hidden.md", "fourth line"):
+            self.assertNotIn(value, serialized)
+        self.assertEqual(data["schemaVersion"], "1.0")
+        self.assertEqual(data["hostVersion"], "DSH 0.2.2-rc.1")
+        self.assertEqual(data["assistantName"], "Butler")
+        sections = data["handoff"]["sections"]
+        self.assertEqual(sections["activeTasks"], ["[REDACTED] near <PATH>", "[REDACTED] and <PATH>", "x"*60])
+        self.assertEqual(data["board"]["cards"][0]["title"], "[REDACTED] " + "x"*37)
+        self.assertEqual(data["board"]["findings"]["done_without_receipt"], ["TASK-1"])
+        self.assertEqual(data["handoff"]["auto24h"]["externalRuns"]["recent"][0]["runId"], "abcdefgh")
+        self.assertEqual(data["budget"]["costCNY"], 2.5)
+        self.assertEqual(len(data["budget"]["trend7d"]), 7)
+        self.assertEqual(sum(row["costCNY"] for row in data["budget"]["trend7d"]), 3.5)
+        self.assertEqual(data["routing"]["tiers"]["code"], dict(calls=1, fallbacks=1, primary="example-provider/code-model"))
+        self.assertEqual(data["defense"]["tombstone"]["count"], 1)
+        self.assertEqual(data["defense"]["memory"]["habitsCount"], 1)
+        self.assertEqual(data["defense"]["memory"]["playbooksCount"], 1)
+        self.assertEqual(data["defense"]["injection"]["totalLimitBytes"], 6144)
+
+    def test_scan_lock_covers_snapshot_reads_and_writes(self):
+        from contextlib import contextmanager
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+        scope = self.scan.__globals__
+        active = False
+        seen = set()
+
+        @contextmanager
+        def lock(home):
+            nonlocal active
+            self.assertEqual(home, self.home)
+            self.assertFalse(active)
+            active = True
+            try:
+                yield
+            finally:
+                active = False
+
+        def checked(key):
+            func = scope[key]
+            def inside(*args, **kwargs):
+                self.assertTrue(active, key)
+                seen.add(key)
+                return func(*args, **kwargs)
+            return inside
+
+        operations = ("rows", "board_summary", "dashboard", "atomic")
+        with patch.dict(scope, dict(locked=lock, **{key: checked(key) for key in operations})):
+            self.scan(self.home, self.cfg, datetime.now(timezone.utc))
+        self.assertEqual(seen, set(operations))
 
     def test_board_and_rolling_window_preserve_manual_bytes(self):
         from accounting import local_day

@@ -52,6 +52,9 @@
   - 晨检对账：`python -B runtime-components/执行器/morning-scan.py`（仅刷新 `handoff.md` 的 `<!--auto:begin-->`～`<!--auto:end-->`，手动内容原样保留并备份至 `handoff.md.prev`）
   - 当日账单：`python -B runtime-components/执行器/budget-report.py`
   - 发版防泄密：`python -B tools/verify_release.py --check`（另支持 `--staged` 与 `--history`）
+- **本地管家看板（零后台纯静态）**：
+  - 执行 `python -B runtime-components/执行器/morning-scan.py` 后，将在看板同目录生成仅含元数据与脱敏摘要的 `board-data.js`（绝不写入正文与敏感词）。
+  - 双击打开 `管家看板.html` 即可离线查看交接焦点、S00–S12 软门禁体检、日度成本路由与 6 KiB 记忆防线；尚未生成数据时自动进入示例演示模式。
 
 ## 延伸文档
 

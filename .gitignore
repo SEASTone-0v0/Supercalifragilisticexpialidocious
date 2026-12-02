@@ -17,6 +17,7 @@ node_modules/
 .venv/
 .pytest_cache/
 denylist.txt
+board-data.js
 habits.md
 handoff.md
 identity-card.md

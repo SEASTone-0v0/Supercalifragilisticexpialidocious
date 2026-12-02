@@ -64,7 +64,7 @@ def run(args):
             raw,_ = proc.communicate()
         event["exit_code"] = proc.returncode
         event["ok"] = proc.returncode==0 and not event["timed_out"]
-        text = raw.decode("utf8","replace")
+        text = raw.decode("utf-8-sig","replace")
         records = []
         try:
             records = json.loads(text)

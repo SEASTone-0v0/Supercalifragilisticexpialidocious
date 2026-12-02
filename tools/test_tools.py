@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 from verify_release import scan
+from local_io import locked
 
 
 class Tools(unittest.TestCase):
@@ -28,13 +29,34 @@ class Tools(unittest.TestCase):
         self.install("init", "--dry-run")
         self.assertFalse(self.home.exists())
         self.install("init")
+        dashboard = self.home/"管家看板.html"
+        canonical = Path(__file__).resolve().parents[1]/dashboard.name
+        self.assertEqual(dashboard.read_bytes(), canonical.read_bytes())
+        dashboard.unlink()
         for mode in ("junction", "copy"):
             self.install("sync", "--dsh-plugins-dir", str(self.dest), "--mode", mode)
             self.install("verify")
             self.assertEqual(len(list(self.dest.iterdir())), 3)
+            self.assertEqual(dashboard.read_bytes(), canonical.read_bytes())
+        dashboard.write_bytes(b"local")
+        self.install("init")
+        self.install("sync")
+        self.assertEqual(dashboard.read_bytes(), b"local")
+        self.assertFalse((self.home/"board-data.js").exists())
         self.install("uninstall")
         self.assertEqual(list(self.dest.iterdir()), [])
         self.assertTrue((self.home/"config.json").exists())
+
+    def test_contended_lock_times_out_and_can_be_acquired_again(self):
+        from time import monotonic
+        with locked(self.home):
+            started = monotonic()
+            with self.assertRaisesRegex(TimeoutError, r"Failed to acquire lock within 0\.1s: \.chief\.lock"):
+                with locked(self.home, timeout=0.1):
+                    self.fail("acquired a held lock")
+            self.assertGreaterEqual(monotonic() - started, 0.1)
+        with locked(self.home, timeout=0):
+            pass
 
     def test_link_registration_and_retry(self):
         from argparse import Namespace

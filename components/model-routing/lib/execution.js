@@ -5,6 +5,7 @@ export async function dispatch(routing, policy, tier, args, signal, invoke, log)
     policy.allowedModels.some(p => p.provider === route.provider && p.model === route.model));
   const event = {tier, tried:[], used:null, fallbackReason:null};
   try {
+    signal?.throwIfAborted();
     for (const {provider, model, reasoningEffort} of chain) {
       signal?.throwIfAborted();
       const route = {provider, model};
@@ -15,6 +16,7 @@ export async function dispatch(routing, policy, tier, args, signal, invoke, log)
         const result = await invoke({...route, description:args.description || tier, prompt:args.prompt,
           ...(args.cwd && {cwd:args.cwd}), ...(reasoningEffort && {reasoning_effort:reasoningEffort})},
           AbortSignal.any(signals));
+        signal?.throwIfAborted();
         event.used = route;
         return result;
       } catch (error) {

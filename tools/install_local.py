@@ -15,6 +15,7 @@ from local_io import atomic, locked
 ROOT = Path(__file__).resolve().parents[1]
 PLUGINS = ("runtime-components/dsh-chief-identity", "runtime-components/dsh-global-watch",
            "components/model-routing")
+DASHBOARD = "管家看板.html"
 
 
 def manifest(folder):
@@ -83,7 +84,7 @@ def run(args):
         raise ValueError("choose an external home or local/")
     with contextlib.nullcontext() if args.dry_run else locked(home):
         if args.command == "init":
-            sources = [(ROOT/"config.example.json", home/"config.json")]
+            sources = [(ROOT/"config.example.json", home/"config.json"), (ROOT/DASHBOARD, home/DASHBOARD)]
             templates = ROOT/"templates"
             for p in templates.rglob("*.example.md"):
                 sources.append((p, home/p.relative_to(templates).with_suffix("").with_suffix(".md")))
@@ -179,6 +180,8 @@ def run(args):
                 remove(prior)
         # An interrupted CLI run can be retried against the same stable bundle paths.
         if args.command == "sync":
+            if not (home/DASHBOARD).exists():
+                atomic(home/DASHBOARD, (ROOT/DASHBOARD).read_bytes())
             register_links(dest, names, args)
 
 
