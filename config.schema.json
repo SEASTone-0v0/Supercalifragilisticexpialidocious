@@ -197,6 +197,13 @@
             "dedupMin"
           ],
           "additionalProperties": false
+        },
+        "crossWorkspaceWrite": {
+          "type": "string",
+          "enum": [
+            "allow",
+            "deny"
+          ]
         }
       },
       "required": [
