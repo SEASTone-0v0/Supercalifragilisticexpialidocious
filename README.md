@@ -24,3 +24,15 @@ python -B tools/install_local.py verify --dsh-plugins-dir $plugins
 | PR5（待衔接） | 看板软门禁与晨检收口 |
 
 [S00–S12](docs/SOP-S00-S12.md) · [底座实证接口与覆盖边界](docs/BOUNDARIES.md)
+
+## 管家习惯表与短技能索引
+
+```powershell
+$learn = "runtime-components/执行器/chief_learn.py"
+python -B $learn habit upsert --category 交付 --trigger 验收 --rule 附验收回执
+python -B $learn habit upsert --category 交付 --trigger 独立验收 --replace 验收 --rule 附验收回执
+python -B $learn habit upsert --category 交付 --trigger 独立验收 --delete
+```
+
+`playbook register <file>`：仅在父卡达 S11 `done` 且用户确认后调用。
+使用 `DSH_CHIEF_HOME/playbook.md` 模板，填写五节与验证日期。退出码 `3` 表示先合并现有条目。
