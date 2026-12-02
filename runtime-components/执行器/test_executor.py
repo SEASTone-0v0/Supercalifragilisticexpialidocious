@@ -116,6 +116,18 @@ class Reconciliation(unittest.TestCase):
         board.unlink()
         self.assertEqual(self.scan(self.home,self.cfg,now)["board"],"unknown")
 
+    def test_backup_removed_during_scan(self):
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+        backups=self.home/"backups"
+        backups.mkdir()
+        vanished=backups/"gone"
+        kept=backups/"kept"
+        kept.write_bytes(b"abc")
+        # The directory snapshot still identifies the removed entry as a file.
+        with patch.object(Path,"rglob",return_value=iter([vanished,kept])), patch.object(Path,"is_file",return_value=True):
+            self.assertEqual(self.scan(self.home,self.cfg,datetime.now(timezone.utc))["backup_bytes"],3)
+
     def test_runner_success_timeout_and_report(self):
         from argparse import Namespace
         import contextlib,io,runner,runpy

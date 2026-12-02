@@ -2,6 +2,7 @@
 import argparse
 from datetime import datetime, timedelta, timezone
 import json
+import stat
 from pathlib import Path
 from accounting import atomic, budget_summary, local_day, locked, rows, settings
 
@@ -58,7 +59,14 @@ def reconcile(home,cfg,now,snapshot=None):
     runs=[{k:row.get(k) for k in ("run_id","exit_code","timed_out","ok")}
           for row in recent if row.get("kind")=="external-settle"]
     board=cfg["board"]
-    backup_bytes=sum(p.stat().st_size for p in (home/"backups").rglob("*") if p.is_file())
+    backup_bytes=0
+    for file in (home/"backups").rglob("*"):
+        try:
+            info=file.stat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(info.st_mode):
+            backup_bytes+=info.st_size
     report=dict(board=board_summary(snapshot or home/board.get("snapshotPath","board-snapshot.json"),now,board.get("staleDays",3)),
                 runs=runs,guard_denials=sum(r.get("kind")=="guard-deny" for r in recent),
                 circuit_opens=sum(r.get("reason")=="circuit-open" for r in recent),

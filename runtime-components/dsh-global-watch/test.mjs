@@ -20,7 +20,7 @@ function fixture(t) {
   cfg.guard.sensitiveTerms=["test-private"];
   fs.writeFileSync(path.join(home,"config.json"),JSON.stringify(cfg));
   const hooks={};
-  apply({on:(key,fn)=>hooks[key]=fn},{chiefHome:home});
+  apply({fs:{processPath:target=>target.local},on:(key,fn)=>hooks[key]=fn},{chiefHome:home});
   const exec=(name,args,cwd=work,id="one")=>({token:{},agent:{session:{id,header:{cwd}}},name,arguments:args});
   const pre=e=>hooks["tools/pre-execute"](e,()=>({kind:"allow"}));
   const post=(e,r)=>hooks["tools/post-execute"](e,r,()=>({kind:"accept"}));
@@ -104,4 +104,99 @@ test("board changes merge snapshots and preserve partial or child extensions",as
   assert.equal((await check({id:"parent",receipt:" "})).kind,"deny");
   assert.equal((await check({id:"child"})).kind,"allow");
   assert.equal((await check({extension:{x:1}})).kind,"allow");
+});
+
+test("BOM config, missing and broken config allow local diagnostics",async t=>{
+  const {home,cfg,exec,pre}=fixture(t);
+  const file=path.join(home,"config.json");
+  fs.writeFileSync(file,"\uFEFF"+JSON.stringify(cfg));
+  assert.equal((await pre(exec("write",{filePath:"a"}))).kind,"allow");
+  for(const broken of [null,"{","{}"]){
+    if(broken===null) fs.unlinkSync(file); else fs.writeFileSync(file,broken);
+    for(const name of ["read","read_file","grep"]) assert.equal((await pre(exec(name,{}))).kind,"allow");
+    for(const name of ["apply_patch","web_fetch","subagent","terminal_send","write"])
+      assert.equal((await pre(exec(name,{}))).reason,"invalid-config");
+  }
+  const logs=path.join(home,"logs");
+  assert.match(fs.readFileSync(path.join(logs,fs.readdirSync(logs)[0]),"utf8"),/guard-diagnostic/);
+});
+
+test("patch guards every target, including move destinations, and saves original bytes",async t=>{
+  const {home,work,other,exec,pre}=fixture(t);
+  const patch=lines=>pre(exec("apply_patch",{input:["*** Begin Patch",...lines,"*** End Patch"].join("\r\n")}));
+  const headers=["Add File","Update File","Move to","Delete File"];
+  fs.symlinkSync(other,path.join(work,"jump"),"junction");
+  for(const header of headers){
+    const lines=header==="Move to"?["*** Update File: from"]:[];
+    assert.equal((await patch([...lines,"*** "+header+": jump/out"])).reason,"cross-workspace");
+  }
+  const paths=["add","from","to","remove"];
+  for(const p of paths) fs.writeFileSync(path.join(work,p),p);
+  assert.equal((await patch(["*** Add File: add","+x","*** Update File: from","*** Move to: to",
+    "@@","-old","+new","*** Delete File: remove"])).kind,"allow");
+  const root=path.join(home,"backups"), day=path.join(root,fs.readdirSync(root)[0]);
+  assert.deepEqual(fs.readdirSync(day).filter(p=>!p.endsWith(".sha256")).map(p=>fs.readFileSync(path.join(day,p),"utf8")).sort(),paths.sort());
+});
+
+test("write intent hooks preserve host guard and save preimages",async t=>{
+  const {home,work,other,hooks,exec}=fixture(t), actor=exec("unused",{});
+  const guard={version:"v1"};
+  for(const kind of ["write","edit","delete"]){
+    const file=path.join(work,kind);
+    fs.writeFileSync(file,kind);
+    const hook=hooks["fs/"+kind+"-intent"];
+    assert.equal(await hook({local:file},actor,()=>guard),guard);
+    await assert.rejects(hook({local:path.join(other,kind)},actor,()=>guard),/cross-workspace/);
+  }
+  const root=path.join(home,"backups"), day=path.join(root,fs.readdirSync(root)[0]);
+  assert.equal(fs.readdirSync(day).filter(p=>!p.endsWith(".sha256")).length,3);
+});
+
+test("shell and terminal extract only file redirections and write operands",async t=>{
+  const {exec,pre,other}=fixture(t);
+  for(const name of ["bash","terminal_send"]){
+    const check=cmd=>pre(exec(name,{[name==="bash"?"command":"text"]:cmd}));
+    for(const op of ["2>&1","1>&2",">&2","2>/dev/null","> nul","> $null","a=>b","a->b"])
+      assert.equal((await check('echo "'+other+'" '+op)).kind,"allow",op);
+    assert.equal((await check('cp "'+other+'/source" local')).kind,"allow");
+    for(const cmd of ['Set-Content -Value ok -Path "'+other+'/new"', 'echo foo >> "'+other+'/new"','rm "'+other+'/new"'])
+      assert.equal((await check(cmd)).reason,"cross-workspace");
+  }
+});
+
+test("web and delegation guard logs only rule numbers; bound source reads",async t=>{
+  const {home,work,exec,pre}=fixture(t);
+  for(const name of ["web_search","web_fetch","subagent_codex","workflow","dispatch_tier"])
+    assert.equal((await pre(exec(name,{nested:[{data:"test-private"}]}))).reason,"sensitive-term-0");
+  const dir=path.join(home,"logs");
+  assert.ok(!fs.readFileSync(path.join(dir,fs.readdirSync(dir)[0]),"utf8").includes("test-private"));
+  const big=path.join(work,"large");
+  fs.writeFileSync(big,"");
+  fs.truncateSync(big,5*1048576+1);
+  assert.equal((await pre(exec("hindsight_ingest_document",{source:big}))).kind,"deny");
+  fs.renameSync(big,path.join(home,"tombstone-ledger.json"));
+  assert.equal((await pre(exec("hindsight_ingest_document",{content:"ok"}))).kind,"deny");
+});
+
+test("breaker normalizes object keys, isolates arguments and releases disposed sessions",async t=>{
+  const {exec,pre,post,hooks}=fixture(t);
+  for(const name of ["web_fetch","grep","mcp_example"]){
+    for(const args of [{q:"a",path:"x"},{path:"x",q:"a"}]){
+      const e=exec(name,args);
+      await pre(e);post(e,{isError:true,error:{message:"failure"}});
+    }
+    assert.equal((await pre(exec(name,{q:"a",path:"x"}))).reason,"circuit-open");
+    assert.equal((await pre(exec(name,{q:"b",path:"x"}))).kind,"allow");
+    hooks["session/disposed"]({id:"one"});
+    assert.equal((await pre(exec(name,{q:"a",path:"x"}))).kind,"allow");
+  }
+});
+
+test("journal errors leave stream completion and upstream exceptions intact",async()=>{
+  const fail=()=>{throw new Error("journal");}, chunks=[];
+  for await(const chunk of accountStream({},async function*(){yield {type:"finish"};},{},fail)) chunks.push(chunk);
+  assert.equal(chunks.length,1);
+  await assert.rejects(async()=>{
+    for await(const chunk of accountStream({},async function*(){throw new Error("upstream");},{},fail)) assert.fail();
+  },/upstream/);
 });

@@ -7,7 +7,7 @@ import {apply} from "../lib/index.js";
 test("Cordis registration and native execution leave settings intact",async t=>{
   const home=fs.mkdtempSync(path.join(os.tmpdir(),"router-"));
   t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
-  const cfg=fs.readFileSync(new URL("../../../config.example.json",import.meta.url));
+  const cfg=Buffer.concat([Buffer.from("\uFEFF"),fs.readFileSync(new URL("../../../config.example.json",import.meta.url))]);
   fs.writeFileSync(path.join(home,"config.json"),cfg);
   const previous=process.env.DSH_CHIEF_HOME;
   process.env.DSH_CHIEF_HOME=home;
@@ -50,4 +50,33 @@ test("native before-dispatch timeout retries after settlement only",async t=>{
   apply({inject:(keys,fn)=>fn(scope)},{chiefHome:home});
   assert.equal(await tool.execute({tier:"fast",prompt:"test"},{}),"activated");
   assert.equal(calls,2);
+});
+
+test("native tool rejection falls back until a child activation is present",async t=>{
+  const home=fs.mkdtempSync(path.join(os.tmpdir(),"router-result-"));
+  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+  const old=process.env.DSH_CHIEF_HOME;
+  process.env.DSH_CHIEF_HOME=home;
+  t.after(()=>{if(old===undefined) delete process.env.DSH_CHIEF_HOME; else process.env.DSH_CHIEF_HOME=old;});
+  const routes=["first","second","third"].map(model=>({provider:"p",model}));
+  fs.writeFileSync(path.join(home,"config.json"),JSON.stringify({routing:{
+    tiers:{fast:routes},fallbackOn:["429"],startTimeoutSec:0}}));
+  let tool, models=[], activated=false;
+  const scope={get:()=>undefined,tools:{
+    register(entry){if(entry.name==="dispatch_tier") tool=entry;},
+    async execute(batch){
+      const {model}=JSON.parse(batch.calls[0].arguments);
+      models.push(model);
+      if(model==="third") return {results:[{result:{content:[{type:"text",text:"ok"}]}}]};
+      const message=model==="first"?"HTTP 429":"child route is not allowed for this Session";
+      return {results:[{result:{isError:true,error:{message},meta:activated?{subagentId:"child"}:{}}}]};
+    }
+  }};
+  apply({inject:(_,fn)=>fn(scope)},{chiefHome:home});
+  const run=()=>tool.execute({tier:"fast",prompt:"test"},{});
+  assert.equal(await run(),"ok");
+  assert.deepEqual(models,["first","second","third"]);
+  models=[]; activated=true;
+  await assert.rejects(run(),/429/);
+  assert.deepEqual(models,["first"]);
 });

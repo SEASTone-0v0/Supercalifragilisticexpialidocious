@@ -9,7 +9,7 @@ export function boardGate(name,args,home,cfg) {
   let prior;
   if(id) {
     try {
-      const data=JSON.parse(fs.readFileSync(path.resolve(home,cfg.board.snapshotPath ?? "board-snapshot.json"),"utf8"));
+      const data=JSON.parse(fs.readFileSync(path.resolve(home,cfg.board.snapshotPath ?? "board-snapshot.json"),"utf8").replace(/^\uFEFF/, ""));
       prior=(data.tasks ?? data.cards ?? data).find(card=>card.id===id);
     } catch {}
   }

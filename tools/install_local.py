@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import sys
+import subprocess
 import tempfile
 
 from local_io import atomic, locked
@@ -61,6 +62,21 @@ def validate_bundle(folder):
         raise ValueError("incomplete plugin bundle")
 
 
+def register_links(dest, names, args):
+    prefix = ["plugin"] + (["--profile", args.profile] if args.profile else []) + ["add"]
+    # PowerShell's double-quoted literal, including variables and backticks in paths.
+    def quoted(value):
+        return '"' + value.replace('`', '``').replace('$', '`$').replace('"', '`"') + '"'
+    links = ["link:" + str(dest/name) for name in names]
+    for link in links:
+        profile = " --profile " + quoted(args.profile) if args.profile else ""
+        print("dsh plugin" + profile + " add " + quoted(link), flush=True)
+    binary = args.dsh_bin or (not args.no_dsh_cli and shutil.which("dsh"))
+    if binary and not args.dry_run:
+        for link in links:
+            subprocess.run([binary, *prefix, link], check=True)
+
+
 def run(args):
     home = Path(os.environ.get("DSH_CHIEF_HOME", Path.home()/".dsh-chief")).resolve()
     if home.is_relative_to(ROOT) and home != ROOT/"local":
@@ -107,6 +123,8 @@ def run(args):
         if args.dry_run:
             for name in names:
                 print(args.command, name)
+            if args.command == "sync":
+                register_links(dest, names, args)
             return
         if args.command == "verify" or (args.command == "uninstall" and not old):
             return
@@ -159,15 +177,24 @@ def run(args):
             prior = Path(old["generation"])
             if prior.parent == home and prior.name.startswith("bundle-"):
                 remove(prior)
+        # An interrupted CLI run can be retried against the same stable bundle paths.
+        if args.command == "sync":
+            register_links(dest, names, args)
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("command", choices=["init", "sync", "verify", "uninstall"])
     p.add_argument("--dsh-plugins-dir")
+    cli = p.add_mutually_exclusive_group()
+    cli.add_argument("--dsh-bin")
+    cli.add_argument("--no-dsh-cli", action="store_true")
+    p.add_argument("--profile")
     p.add_argument("--mode", choices=["junction", "copy"], default="junction")
     p.add_argument("--dry-run", action="store_true")
     try:
         run(p.parse_args())
+    except subprocess.CalledProcessError as e:
+        sys.exit(f"dsh plugin add failed ({e.returncode}); retry sync after resolving the CLI error")
     except (OSError, ValueError, KeyError) as e:
         sys.exit(str(e) if isinstance(e, ValueError) else "local installation failed")

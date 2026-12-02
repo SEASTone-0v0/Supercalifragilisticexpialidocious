@@ -37,7 +37,7 @@ export function chiefHome(config) {
 
 export function loadConfig(home, read) {
   try {
-    const value = JSON.parse(read(join(home, "config.json")));
+    const value = JSON.parse(read(join(home, "config.json")).replace(/^\uFEFF/, ""));
     const { assistantName, callUser } = value.identity;
     if (typeof assistantName !== "string" || typeof callUser !== "string") return null;
     return value;

@@ -3,6 +3,26 @@ import path from "node:path";
 import {createHash} from "node:crypto";
 
 export const digest = (bytes, kind="sha256") => createHash(kind).update(bytes).digest("hex");
+export function stableJson(args) {
+  return JSON.stringify(args, (_, value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]]));
+  });
+}
+export function outboundTerm(args, terms) {
+  const strings = [];
+  function collect(value) {
+    if (typeof value === "string") strings.push(value);
+    else if (value && typeof value === "object") {
+      for (const [key,item] of Object.entries(value)) {
+        strings.push(key);
+        collect(item);
+      }
+    }
+  }
+  collect(args);
+  return terms.findIndex(term=>term && strings.some(s=>s.includes(term)));
+}
 export function canonical(input) {
   let p = path.resolve(input);
   const tail = [];
@@ -34,6 +54,26 @@ export function matches(cfg, rules, target) {
   });
 }
 
+const maxReadBytes = 5 * 1048576;
+function readSmallFile(file) {
+  const fd = fs.openSync(file,"r");
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size > maxReadBytes) throw new Error("unscannable file");
+    const bytes = Buffer.alloc(stat.size + 1);
+    let used = 0;
+    while (used < bytes.length) {
+      const count = fs.readSync(fd,bytes,used,bytes.length-used,null);
+      if (!count) break;
+      used += count;
+    }
+    if (used !== stat.size) throw new Error("source changed");
+    return bytes.toString("utf8",0,used);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 export function ingestGate(cfg,home,args,cwd) {
   try {
     const content = [];
@@ -44,7 +84,8 @@ export function ingestGate(cfg,home,args,cwd) {
         if (["source_path","sourcePath","path","file_path","filePath","source"].includes(k)) {
           const file = canonical(path.resolve(cwd,v));
           if (matches(cfg,cfg.guard.sensitivePaths,file)) blocked = true;
-          if (fs.existsSync(file) && fs.statSync(file).isFile()) content.push(fs.readFileSync(file,"utf8"));
+          const stat = fs.statSync(file,{throwIfNoEntry:false});
+          if (stat?.isFile()) content.push(readSmallFile(file));
         }
         if (["doc_id","document_id","documentId","docId"].includes(k)) ids.push(v);
         content.push(v);
@@ -56,7 +97,7 @@ export function ingestGate(cfg,home,args,cwd) {
     if (rule >= 0) return "sensitive-term-"+rule;
     const file = path.join(home,"tombstone-ledger.json");
     let data;
-    try { data = JSON.parse(fs.readFileSync(file,"utf8")); }
+    try { data = JSON.parse(readSmallFile(file).replace(/^\uFEFF/, "")); }
     catch(e) { if(e.code === "ENOENT" && !fs.lstatSync(file,{throwIfNoEntry:false})) return; throw e; }
     const hashes = new Set(content.flatMap(s=>[digest(s),digest(s.normalize("NFC").replace(/\r\n?/g,"\n"))]));
     if (!Array.isArray(data.tombstones)) return "invalid-ledger";
@@ -73,11 +114,67 @@ export function writeTargets(name,args,cwd) {
   if (["str_replace_editor","write_file","edit_file","ops_edit_file","ops_write_file","delete_file","write","edit","remove_file"].includes(name)) {
     return [canonical(path.resolve(cwd,args.path ?? args.file_path ?? args.filePath))];
   }
-  if (!["bash","ops_bash","shell","powershell","pwsh"].includes(name)) return [];
-  const cmd = args.command ?? args.code ?? "";
-  if (!/(?:^|[\s;&|])(?:rm|mv|cp|mkdir|touch|tee|del|copy|move|remove-item|move-item|copy-item|set-content|add-content|out-file)\s|>{1,2}/i.test(cmd)) return [];
+  const resolve = p => canonical(path.resolve(cwd,p));
+  if (name === "apply_patch") {
+    const files = new Set();
+    let updating = false;
+    for (const line of args.input.split(/\r?\n/)) {
+      const header = updating ? line.trimEnd() : line.trim();
+      const match = /^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$/.exec(header);
+      if (!match) continue;
+      files.add(resolve(match[2]));
+      updating = match[1] === "Update File" || match[1] === "Move to";
+    }
+    return [...files];
+  }
+  if (!["bash","ops_bash","shell","powershell","pwsh","terminal_send"].includes(name)) return [];
+  const command = args.command ?? args.code ?? args.text ?? "";
   const base = path.resolve(cwd,args.workdir ?? ".");
-  const words = cmd.match(/"[^"]*"|'[^']*'|[^\s;&|>]+/g) ?? [];
-  return words.filter(w=>!w.startsWith("-") && !/^(rm|mv|cp|mkdir|touch|tee|del|copy|move|echo|remove-item|move-item|copy-item|set-content|add-content|out-file)$/i.test(w))
-    .map(w=>canonical(path.resolve(base,w.replace(/^["']|["']$/g,""))));
+  // Keep quoted operands intact and consume descriptor duplication and arrows as tokens.
+  const tokens = command.match(/\d*>&\d+|\d*>>?|(?:"[^"]*"|'[^']*'|=>|->|[=-](?!>)|[^\s"';&|>=-])+|[;&|\n]/g) ?? [];
+  const files = [];
+  const add = token => {
+    if (!token) return;
+    const value = token.replace(/^["']|["']$/g,"");
+    if (!/^(?:\/dev\/null|nul|\$null)$/i.test(value)) files.push(canonical(path.resolve(base,value)));
+  };
+  function collectCommand(words) {
+    while (["sudo","command","then","do"].includes(words[0])) words.shift();
+    const verb=words.shift()?.toLowerCase();
+    if (!verb) return;
+    const operands=[];
+    let destination, namedPath;
+    for (let i=0;i<words.length;i++) {
+      const arg=words[i];
+      if (/^-(?:path|literalpath|filepath)$/i.test(arg)) {
+        namedPath=words[++i]; continue;
+      }
+      if (/^-(?:value|encoding|inputobject)$/i.test(arg)) { i++; continue; }
+      if (/^(?:-destination|-t|--target-directory)$/i.test(arg)) {
+        destination=words[++i]; continue;
+      }
+      if (!arg.startsWith("-")) operands.push(arg);
+    }
+    if (/^(?:cp|copy|copy-item)$/.test(verb)) add(destination ?? operands.at(-1));
+    else if (/^(?:set-content|add-content|out-file)$/.test(verb)) add(namedPath ?? operands[0]);
+    else if (/^(?:rm|mv|mkdir|touch|tee|del|move|remove-item|move-item)$/.test(verb)) {
+      add(namedPath);
+      operands.forEach(add);
+      add(destination);
+    }
+  }
+  let words=[];
+  for (let i=0;i<tokens.length;i++) {
+    const token=tokens[i];
+    if (/^[;|\n&]$/.test(token)) {
+      collectCommand(words);
+      words=[];
+    } else if (/^\d*>>?$/.test(token)) {
+      add(tokens[++i]);
+    } else if (!/^\d*>&\d+$/.test(token)) {
+      words.push(token);
+    }
+  }
+  collectCommand(words);
+  return [...new Set(files)];
 }

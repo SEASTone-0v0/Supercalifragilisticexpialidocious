@@ -14,7 +14,7 @@ export function apply(ctx, config) {
           properties:Object.fromEntries([key, "prompt", "description", "cwd"].map(k => [k,{type:"string"}]))},
         output: {schema:{type:"string"}, render: (_, text) => [{type:"text",text}]},
         async execute(args, exec) {
-          const cfg = JSON.parse(fs.readFileSync(join(home,"config.json"),"utf8"));
+          const cfg = JSON.parse(fs.readFileSync(join(home,"config.json"),"utf8").replace(/^\uFEFF/, ""));
           const policy = scoped.get("subagentModelSelection")?.current();
           const invoke = async (parameters, signal) => {
             const batch = await scoped.tools.execute({
@@ -24,12 +24,13 @@ export function apply(ctx, config) {
             const result = batch.results[0].result;
             if (result.isError) {
               const info = result.error?.info;
-              const error = Object.assign(new Error("Subagent dispatch failed"), info);
+              const message = result.error?.message ?? result.content?.find(c=>c.type==="text")?.text;
+              const error = Object.assign(new Error(message ?? "Subagent dispatch failed"), info);
               if (info?.code === "ABORTED_BEFORE_DISPATCH" && signal.reason?.name === "TimeoutError") {
                 error.code = "timeout";
-                error.started = false;
               }
-              if (result.value?.subagentId || result.value?.activationId || result.meta?.activationId || result.meta?.subagentId) error.started = true;
+              error.subagentId ??= result.value?.subagentId ?? result.meta?.subagentId;
+              error.activationId ??= result.value?.activationId ?? result.meta?.activationId;
               throw error;
             }
             return result.content.map(block => block.text ?? "").join("\n");

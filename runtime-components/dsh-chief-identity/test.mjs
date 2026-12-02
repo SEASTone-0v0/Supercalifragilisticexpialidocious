@@ -41,7 +41,7 @@ test("missing header and subagents receive nothing; malformed config degrades lo
 
 test("independent UTF-8 bounds, whole lines, identity rendering and cache refresh", t => {
   const { dir, text, put } = fixture(t);
-  put("config.json", JSON.stringify({ identity: { assistantName: "助手", callUser: "用户" } }));
+  put("config.json", "\uFEFF" + JSON.stringify({ identity: { assistantName: "助手", callUser: "用户" } }));
   put("identity-card.md", "{{assistantName}}/{{callUser}}");
   for (const [path, mark] of [["handoff.md","甲"], ["habits.md","乙"], ["playbooks/INDEX.md","丙"]]) {
     put(path, "超".repeat(3000) + "\n" + (mark.repeat(30) + "\n").repeat(90));

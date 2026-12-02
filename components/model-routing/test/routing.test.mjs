@@ -10,8 +10,8 @@ for(const tier of ["fast","code","deep"]) test(tier, async () => {
   assert.equal(await run(tier,a=>a.model),tier);
   assert.equal(await run(tier,a=>a.model,{enabled:true,allowedModels:[route("backup")]}),"backup");
 });
-test("fallback only after explicit unstarted rejection",async()=>{
-  for(const [failure,count] of [[{started:false},2],[{},1],[{started:false,activationId:"id"},1],[{started:true},1]]) {
+test("fallback before activation; preserve positive start evidence",async()=>{
+  for(const [failure,count] of [[{started:false},2],[{},2],[{started:false,activationId:"id"},1],[{started:true},2],[{subagentId:"id"},1],[{sideEffects:true},1]]) {
     let attempts=0;
     await run("fast",()=>{if(++attempts===1) throw Object.assign(new Error(),{code:"429",...failure});})
       .catch(()=>{});
@@ -20,4 +20,18 @@ test("fallback only after explicit unstarted rejection",async()=>{
 });
 test("legacy names require migration",async()=>{
   for(const name of ["lead","implementer"]) await assert.rejects(run(name,assert.fail),/fast, code or deep/);
+});
+
+test("host errors without a start flag try the next candidate",async()=>{
+  for(const error of [new Error("429"),new Error("HTTP 503"),new Error("model_not_found"),
+    new Error('child route is not allowed for this Session'),new Error("timed out")]){
+    const models=[];
+    const result=await run("fast",args=>{
+      models.push(args.model);
+      if(models.length===1) throw error;
+      return "activated";
+    });
+    assert.equal(result,"activated");
+    assert.deepEqual(models,["fast","backup"]);
+  }
 });

@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -19,7 +20,7 @@ class Tools(unittest.TestCase):
         self.dest = self.root/"plugins"
 
     def install(self, *args, expected=0):
-        result = subprocess.run([sys.executable, "-B", str(Path(__file__).with_name("install_local.py")), *args],
+        result = subprocess.run([sys.executable, "-B", str(Path(__file__).with_name("install_local.py")), "--no-dsh-cli", *args],
                                 env=dict(os.environ, DSH_CHIEF_HOME=str(self.home)), capture_output=True)
         self.assertEqual(result.returncode, expected, result.stderr)
 
@@ -34,6 +35,37 @@ class Tools(unittest.TestCase):
         self.install("uninstall")
         self.assertEqual(list(self.dest.iterdir()), [])
         self.assertTrue((self.home/"config.json").exists())
+
+    def test_link_registration_and_retry(self):
+        from argparse import Namespace
+        from unittest.mock import call, patch
+        from install_local import run, PLUGINS
+        self.install("init")
+        dest = self.root/"managed packages"
+        args = Namespace(command="sync", dry_run=False, mode="copy", dsh_plugins_dir=dest,
+                         dsh_bin="test-cli", no_dsh_cli=False, profile="fixture")
+        for src in PLUGINS:
+            bundle = Path(__file__).resolve().parents[1]/src
+            package = json.loads((bundle/"package.json").read_bytes())
+            patch_text = (bundle/package["dsh"]["bundle"]["patch"]).read_text(encoding="utf-8")
+            self.assertIn("name: '" + package["name"] + "'", patch_text)
+        links = ["link:" + str(dest/Path(src).name) for src in PLUGINS]
+        output = io.StringIO()
+        with patch.dict(os.environ, DSH_CHIEF_HOME=str(self.home)), contextlib.redirect_stdout(output):
+            with patch("install_local.subprocess.run", side_effect=[None, subprocess.CalledProcessError(1,"test-cli")]):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    run(args)
+            with patch("install_local.subprocess.run") as cli:
+                run(args)
+                self.assertEqual(cli.call_args_list, [
+                    call(["test-cli","plugin","--profile","fixture","add",link],check=True) for link in links])
+            args.dsh_bin = args.profile = None
+            with patch("install_local.shutil.which",return_value="path-cli"), patch("install_local.subprocess.run") as cli:
+                run(args)
+                self.assertEqual(cli.call_args_list, [call(["path-cli","plugin","add",link],check=True) for link in links])
+        for link in links:
+            self.assertIn('dsh plugin --profile "fixture" add "' + link + '"', output.getvalue())
+            self.assertIn('dsh plugin add "' + link + '"', output.getvalue())
 
     def test_foreign_directory(self):
         (self.dest/"model-routing").mkdir(parents=True)
@@ -76,7 +108,6 @@ class Tools(unittest.TestCase):
         self.assertEqual(cmd(*check, "--history"), 1)
 
     def test_invalid_guard_configuration_cannot_replace_installed_bundles(self):
-        import json
         self.install("init")
         self.install("sync", "--dsh-plugins-dir", str(self.dest), "--mode", "copy")
         before = (self.home/"installation.json").read_bytes()

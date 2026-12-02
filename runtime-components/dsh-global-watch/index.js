@@ -4,7 +4,7 @@ import {homedir} from "node:os";
 import {randomUUID} from "node:crypto";
 import {boardGate} from "./board.js";
 import {backupWriter,dayKey} from "./backup.js";
-import {canonical,digest,ingestGate,matches,workspace,writeTargets} from "./guards.js";
+import {canonical,digest,ingestGate,matches,outboundTerm,stableJson,workspace,writeTargets} from "./guards.js";
 
 const zoneOf = cfg => cfg.budget.timezone || "Asia/Shanghai";
 function journal(home,zone,event) {
@@ -37,9 +37,12 @@ export function accountStream(options,next,budget,emit) {
       ok:finish ? !["error","aborted","failure"].includes(finish) : null,provider:options.provider,
       model:options.model,usage:usage ? counts : null,finish:finish ?? null,costCNY});
   }
+  function safeRecord(){
+    try {record();} catch { /* Accounting must never interrupt delivery. */ }
+  }
   let stream;
-  try {stream=next();} catch(e){record();throw e;}
-  if(!stream?.[Symbol.asyncIterator]) {record();return stream;}
+  try {stream=next();} catch(e){safeRecord();throw e;}
+  if(!stream?.[Symbol.asyncIterator]) {safeRecord();return stream;}
   return (async function*(){
     try {
       for await(const chunk of stream){
@@ -47,15 +50,36 @@ export function accountStream(options,next,budget,emit) {
         if(chunk.type==="finish") finish=chunk.reason?.kind;
         yield chunk;
       }
-    } finally {record();}
+    } finally {safeRecord();}
   })();
 }
 
 export function apply(ctx,config){
   const home=path.resolve(process.env.DSH_CHIEF_HOME || config?.chiefHome || path.join(homedir(),".dsh-chief"));
-  const load=()=>JSON.parse(fs.readFileSync(path.join(home,"config.json"),"utf8"));
+  const load=()=>JSON.parse(fs.readFileSync(path.join(home,"config.json"),"utf8").replace(/^\uFEFF/, ""));
   const backup=backupWriter(home), sessions=new Map(), pending=new WeakMap();
   const sessionKey=s=>s?.id ?? s;
+  ctx.on("session/disposed",session=>sessions.delete(sessionKey(session)));
+  const cwdFor = async exec => exec?.agent && ctx.get?.("workingDirectory")
+    ? await ctx.get("workingDirectory").ensure(exec.agent,exec.signal) : exec?.agent?.session?.header?.cwd;
+  function checkTarget(cfg,cwd,file){
+    const origin=cwd && workspace(cfg,canonical(cwd)), dest=workspace(cfg,file);
+    const protectedFile=matches(cfg,cfg.guard.protectedPaths,file);
+    if(protectedFile && origin!==cfg.workspaces.chief) return "protected-path";
+    if((!dest || origin!==dest) && cfg.guard.crossWorkspaceWrite!=="allow") return "cross-workspace";
+    if(dest){
+      try {backup(file,cfg.guard.backup,zoneOf(cfg));}
+      catch {if(protectedFile) return "backup-failed";}
+    }
+  }
+  for (const kind of ["write","edit","delete"]) {
+    ctx.on("fs/"+kind+"-intent",async(target,exec,next)=>{
+      const intent=await next();
+      const reason=checkTarget(load(),await cwdFor(exec),canonical(ctx.fs.processPath(target)));
+      if(reason) throw new Error(reason);
+      return intent;
+    },{prepend:true});
+  }
   ctx.on("session/event",(session,event)=>{
     if(event.type==="user/message" && event.data?.source?.kind==="user") sessions.delete(sessionKey(session));
   });
@@ -69,8 +93,24 @@ export function apply(ctx,config){
     };
     try {
       cfg=load();
-      const cwd=exec.agent && ctx.get?.("workingDirectory")
-        ? await ctx.get("workingDirectory").ensure(exec.agent,exec.signal) : session?.header?.cwd;
+      if(!cfg?.guard?.breaker || !cfg.guard.backup || !cfg.workspaces?.roots ||
+         !Array.isArray(cfg.guard.protectedPaths) || !Array.isArray(cfg.guard.sensitiveTerms) ||
+         !Array.isArray(cfg.guard.sensitivePaths) || !cfg.budget || !cfg.board)
+        throw new Error("invalid configuration");
+    } catch {
+      const readonly = ["read","read_image","read_file","ops_read_file","glob","grep","list_directory","list_files",
+        "list_agents","list_subagent_models","terminal_read","terminal_list"].includes(name)
+        || name==="str_replace_editor" && args.command==="view";
+      if(!readonly) return deny("invalid-config");
+      try {journal(home,"Asia/Shanghai",{kind:"guard-diagnostic",reason:"invalid-config"});} catch {}
+      return next();
+    }
+    try {
+      const cwd=await cwdFor(exec);
+      if (/^(?:web_.*|.*subagent.*|workflow|dispatch_tier|send_message|spawn_agent|delegate_task)$/.test(name)) {
+        const rule=outboundTerm(args,cfg.guard.sensitiveTerms);
+        if(rule>=0) return deny("sensitive-term-"+rule);
+      }
       if(name==="hindsight_ingest_document"){
         const reason=ingestGate(cfg,home,args,cwd ?? process.cwd());
         if(reason) return deny(reason);
@@ -78,21 +118,14 @@ export function apply(ctx,config){
       const boardReason=boardGate(name,args,home,cfg);
       if(boardReason) return deny(boardReason);
       const targets=writeTargets(name,args,cwd ?? process.cwd());
-      const origin=cwd && workspace(cfg,canonical(cwd));
       for(const file of targets){
-        const dest=workspace(cfg,file), protectedFile=matches(cfg,cfg.guard.protectedPaths,file);
-        if(protectedFile && origin!==cfg.workspaces.chief) return deny("protected-path");
-        if((!dest || origin!==dest) && cfg.guard.crossWorkspaceWrite!=="allow") return deny("cross-workspace");
-        if(dest){
-          try {backup(file,cfg.guard.backup,zoneOf(cfg));}
-          catch {if(protectedFile) return deny("backup-failed");}
-        }
+        const reason=checkTarget(cfg,cwd,file);
+        if(reason) return deny(reason);
       }
       if(session){
         const id=sessionKey(session), bucket=sessions.get(id) ?? new Map();
         sessions.set(id,bucket);
-        const fileArg=args.path ?? args.file_path ?? args.filePath;
-        const target=targets.join("\n") || canonical(path.resolve(cwd ?? ".",typeof fileArg==="string" ? fileArg : "."));
+        const target=targets.length ? targets.join("\n") : digest(stableJson(args),"sha1").slice(0,12);
         const key=JSON.stringify([name,target]), last=bucket.get(key), opts=cfg.guard.breaker;
         if(last && Date.now()-last.time >= opts.ttlMin*60000) bucket.delete(key);
         else if(last && last.count>=opts.threshold) return deny("circuit-open");

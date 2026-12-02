@@ -18,9 +18,13 @@ export async function dispatch(routing, policy, tier, args, signal, invoke, log)
         event.used = route;
         return result;
       } catch (error) {
-        const code = String(error.code ?? error.status);
-        if (error.started !== false || error.activationId != null || error.subagentId != null || error.sideEffects === true ||
-            !["429","503","model_not_found","timeout"].includes(code) || !routing.fallbackOn.includes(code)) throw error;
+        signal?.throwIfAborted();
+        if (error.activationId != null || error.subagentId != null || error.sideEffects === true) throw error;
+        const message = [error.code,error.status,error.name,error.message].join(" ");
+        const match = message.match(/\b(429|503|model_not_found|timeout(?:error)?|timed out|not allowed for this Session)\b/i);
+        if (!match) throw error;
+        const code = /timeout|timed out/i.test(match[0]) ? "timeout" : match[0].toLowerCase();
+        if (code !== "not allowed for this session" && !routing.fallbackOn.includes(code)) throw error;
         event.fallbackReason = code;
       }
     }
