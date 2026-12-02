@@ -1,57 +1,244 @@
 <!doctype html>
-<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>大统领 · 工作看板</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f5f6f1;color:#20332e;font:16px/1.6 "Microsoft YaHei",system-ui,sans-serif}
-main{max-width:68rem;margin:auto;padding:clamp(20px,5vw,70px)}header{border-bottom:3px solid #24624e}h1{font-size:clamp(2rem,5vw,3.5rem);margin:0 0 .35em}
-h2{font-size:1.2rem;margin:0 0 .7rem}section{padding:1.3rem;border:1px solid #d7dfd6;background:#fff;border-radius:.5rem}
-#stats,.grid{display:grid;gap:1rem;margin:1.2rem 0}#stats{grid-template-columns:repeat(3,1fr)}.grid{grid-template-columns:1fr 1fr}
-strong{display:block;font-size:2rem;color:#24624e}article{white-space:pre-wrap;padding:.65rem 0;border-top:1px solid #e3e8df;overflow-wrap:anywhere}
-small{display:block;color:#52685e}a{color:#175c64;margin-left:.65rem}@media(max-width:640px){.grid{grid-template-columns:1fr}#stats{gap:.4rem}#stats section{padding:.75rem}}
-.badge,.version{display:inline-block;border-radius:1em;padding:0 .6em;margin:.2em;background:#e9f1ef}.late{color:#962b29;background:#ffe0db}.high{color:#824109;background:#ffead4}</style><main><header><h1>工作看板</h1></header><div id="stats"></div><div class="grid">
-<section id="todos"><h2>待办清单</h2></section><section id="tasks"><h2>任务与成品</h2></section></div>
-<section id="events"><h2>近期动态</h2></section></main><script src="./board-data.js"></script><script>
+:root{
+  --bg:#F6F7F6;--card:#FFFFFF;--subtle:#F1F4F3;--hover:#E9EFEF;
+  --ink:#162629;--ink2:#556669;--muted:#7D8E91;--line:#E2E8E7;--line2:#CBD5D4;
+  --brand:#155E63;--brand-s:#E6F3F2;--brand-i:#0E4A4E;
+  --ok:#15803D;--ok-bg:#E7F6EC;--info:#1D64D8;--info-bg:#E9F1FF;
+  --warn:#B45309;--warn-bg:#FEF3C7;--err:#C23B4B;--err-bg:#FDECEF;
+  --ex-d-bg:#DBEAFE;--ex-d:#1D4ED8;--ex-x-bg:#DCFCE7;--ex-x:#15803D;
+  --ex-p-bg:#FEE2E2;--ex-p:#B91C1C;--ex-s-bg:#FFEDD5;--ex-s:#C2410C;
+  --ex-w-bg:#E0F2FE;--ex-w:#0369A1;
+  --sh:0 1px 2px rgba(17,36,39,.04),0 6px 20px rgba(17,36,39,.035);--r:14px;
+}
+@media(prefers-color-scheme:dark){:root{
+  --bg:#101516;--card:#171F21;--subtle:#1E282A;--hover:#243133;
+  --ink:#EAF1F0;--ink2:#9EB0B3;--muted:#728589;--line:#263336;--line2:#344548;
+  --brand:#2EA6A9;--brand-s:rgba(46,166,169,.16);--brand-i:#7BE0E2;
+  --ok:#4ADE80;--ok-bg:rgba(34,197,94,.14);--info:#60A5FA;--info-bg:rgba(59,130,246,.16);
+  --warn:#FBBF24;--warn-bg:rgba(245,158,11,.15);--err:#FB7185;--err-bg:rgba(244,63,94,.16);
+  --ex-d-bg:rgba(59,130,246,.2);--ex-d:#93C5FD;--ex-x-bg:rgba(34,197,94,.18);--ex-x:#86EFAC;
+  --ex-p-bg:rgba(239,68,68,.2);--ex-p:#FCA5A5;--ex-s-bg:rgba(249,115,22,.2);--ex-s:#FDBA74;
+  --ex-w-bg:rgba(14,165,233,.2);--ex-w:#7DD3FC;
+  --sh:0 1px 2px rgba(0,0,0,.25),0 8px 24px rgba(0,0,0,.22);
+}}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "PingFang SC","HarmonyOS Sans SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
+main{max-width:1120px;margin:0 auto;padding:clamp(16px,4vw,38px) clamp(14px,3vw,24px) 52px}
+header.hero{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap;padding-bottom:18px;margin-bottom:20px;border-bottom:1px solid var(--line)}
+.hero-left{display:flex;align-items:center;gap:14px}
+.mark{width:44px;height:44px;border-radius:12px;background:var(--brand);color:#fff;display:grid;place-items:center;flex:none;box-shadow:0 6px 16px rgba(21,94,99,.22)}
+.mark svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+h1{margin:0;font-size:clamp(1.45rem,3vw,1.95rem);font-weight:750;letter-spacing:-.01em;line-height:1.2}
+.hero-sub{margin-top:4px;font-size:.84rem;color:var(--ink2)}
+.hero-badges{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.meta-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:999px;background:var(--card);border:1px solid var(--line);font-size:.8rem;color:var(--ink2);box-shadow:var(--sh)}
+.meta-pill.accent{background:var(--brand-s);border-color:rgba(21,94,99,.2);color:var(--brand-i);font-weight:600}
+#stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:20px}
+.kpi{position:relative;background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;box-shadow:var(--sh);display:flex;align-items:center;justify-content:space-between;gap:12px;overflow:hidden}
+.kpi::after{content:"";position:absolute;inset:0 auto 0 0;width:4px;background:var(--brand)}
+.kpi.warn-glow{border-color:rgba(194,59,75,.28)}.kpi.warn-glow::after{background:var(--err)}.kpi.ok-glow::after{background:var(--ok)}
+.kpi-label{font-size:.82rem;color:var(--ink2);font-weight:500}
+.kpi-val{display:block;font-size:clamp(1.6rem,3vw,2.15rem);font-weight:750;line-height:1.15;margin-top:4px}
+.kpi-note{font-size:.75rem;color:var(--muted);margin-top:2px}
+.kpi-icon{width:40px;height:40px;border-radius:11px;background:var(--brand-s);color:var(--brand);display:grid;place-items:center;flex:none}
+.kpi.warn-glow .kpi-icon{background:var(--err-bg);color:var(--err)}.kpi.ok-glow .kpi-icon{background:var(--ok-bg);color:var(--ok)}
+.kpi-icon svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-bottom:18px;align-items:start}
+section.panel{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:18px 20px;box-shadow:var(--sh);min-width:0}
+.panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.panel-head h2{margin:0;font-size:1rem;font-weight:700;display:flex;align-items:center;gap:7px}
+.panel-head h2 svg{width:17px;height:17px;stroke:var(--brand);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.tabs{display:inline-flex;gap:4px;padding:3px;border-radius:9px;background:var(--subtle);border:1px solid var(--line)}
+.tab{border:0;background:transparent;color:var(--ink2);font:inherit;font-size:.78rem;font-weight:600;padding:4px 10px;border-radius:7px;cursor:pointer;transition:all .14s}
+.tab:hover{color:var(--ink)}.tab.active{background:var(--card);color:var(--brand-i);box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.item{padding:12px 0;border-top:1px solid var(--line)}.item:first-child{border-top:0;padding-top:2px}.item:last-child{padding-bottom:2px}
+.row-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.title{font-weight:600;line-height:1.45;overflow-wrap:anywhere}.item.done-item .title{color:var(--muted);text-decoration:line-through}
+.tid{display:inline-block;font-size:.74rem;font-weight:700;padding:1px 7px;border-radius:6px;background:var(--subtle);color:var(--ink2);margin-right:7px;font-family:ui-monospace,Consolas,monospace}
+.meta-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px;font-size:.79rem;color:var(--muted)}
+.pill{display:inline-flex;align-items:center;padding:1px 8px;border-radius:999px;font-size:.74rem;font-weight:600;white-space:nowrap}
+.pill.done{background:var(--ok-bg);color:var(--ok)}.pill.run{background:var(--info-bg);color:var(--info)}
+.pill.wait,.pill.high{background:var(--warn-bg);color:var(--warn)}.pill.late{background:var(--err-bg);color:var(--err)}.pill.muted{background:var(--subtle);color:var(--ink2)}
+.chain{display:inline-flex;align-items:center;padding:1px 8px;border-radius:999px;background:var(--brand-s);color:var(--brand-i);font-size:.74rem;font-weight:700}
+.ver-list{margin:8px 0 0 4px;padding-left:12px;border-left:2px solid var(--line);display:flex;flex-direction:column;gap:6px}
+.ver-row{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.ver-tag{font-size:.73rem;font-weight:700;padding:1px 6px;border-radius:5px;background:var(--subtle);color:var(--ink2)}
+.art-link{display:inline-flex;align-items:center;gap:5px;padding:3px 9px 3px 5px;border-radius:7px;background:var(--subtle);border:1px solid var(--line);color:var(--ink);text-decoration:none;font-size:.81rem;transition:all .14s}
+.art-link:hover{border-color:var(--brand);background:var(--brand-s);color:var(--brand-i)}
+.ext{font-size:.67rem;font-weight:700;padding:1px 5px;border-radius:4px}
+.ext-docx{background:var(--ex-d-bg);color:var(--ex-d)}.ext-xlsx{background:var(--ex-x-bg);color:var(--ex-x)}
+.ext-pdf{background:var(--ex-p-bg);color:var(--ex-p)}.ext-pptx{background:var(--ex-s-bg);color:var(--ex-s)}
+.ext-web{background:var(--ex-w-bg);color:var(--ex-w)}.ext-other{background:var(--hover);color:var(--ink2)}
+.timeline{position:relative;margin:4px 0 0 8px;padding-left:18px;border-left:2px solid var(--line)}
+.tl-item{position:relative;padding:0 0 14px}.tl-item:last-child{padding-bottom:2px}
+.tl-item::before{content:"";position:absolute;left:-24px;top:6px;width:10px;height:10px;border-radius:50%;background:var(--card);border:2.5px solid var(--brand)}
+.tl-time{font-size:.76rem;color:var(--muted);margin-bottom:2px}
+.tl-text{font-size:.9rem;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+.empty{padding:18px 6px;text-align:center;color:var(--muted);font-size:.86rem}
+@media(max-width:780px){.grid,#stats{grid-template-columns:1fr}.kpi{padding:13px 15px}}
+@media print{body{background:#fff;color:#111}main{max-width:none;padding:0}.tabs{display:none}.kpi,section.panel,.meta-pill{box-shadow:none;break-inside:avoid}.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+  <header class="hero">
+    <div class="hero-left">
+      <div class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="6" rx="1.5"/><rect x="14" y="14" width="7" height="6" rx="1.5"/></svg></div>
+      <div><h1>大统领 · 工作看板</h1><div class="hero-sub">待办事项、成品演进与近期动态一页总览</div></div>
+    </div>
+    <div id="hero-badges" class="hero-badges"><span class="meta-pill accent">离线可用 · 双击即开</span></div>
+  </header>
+
+  <section id="stats" aria-label="核心指标">
+    <div id="kpi-todo" class="kpi">
+      <div><div class="kpi-label">待处理事项</div><strong id="kpi-todo-val" class="kpi-val">0</strong><div id="kpi-todo-note" class="kpi-note">进度清爽</div></div>
+      <div class="kpi-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></div>
+    </div>
+    <div class="kpi">
+      <div><div class="kpi-label">累计任务</div><strong id="kpi-task-val" class="kpi-val">0</strong><div id="kpi-task-note" class="kpi-note">已完成 0 项</div></div>
+      <div class="kpi-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></div>
+    </div>
+    <div class="kpi ok-glow">
+      <div><div class="kpi-label">产出成品版本</div><strong id="kpi-ver-val" class="kpi-val">0</strong><div class="kpi-note">含全部历史演进</div></div>
+      <div class="kpi-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M9 13h6M9 17h4"/></svg></div>
+    </div>
+  </section>
+
+  <div class="grid">
+    <section class="panel">
+      <div class="panel-head">
+        <h2><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18M9 15l2 2 4-4"/></svg>待办清单</h2>
+        <div id="todo-tabs" class="tabs" role="tablist"></div>
+      </div>
+      <div id="todos"></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2><svg viewBox="0 0 24 24"><path d="M12 3v18M5 8h7M12 14h7"/><circle cx="12" cy="8" r="2"/><circle cx="12" cy="14" r="2"/></svg>任务与成品</h2>
+        <div id="task-tabs" class="tabs" role="tablist"></div>
+      </div>
+      <div id="tasks"></div>
+    </section>
+  </div>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>近期动态</h2>
+      <span id="event-count" class="meta-pill">0 条记录</span>
+    </div>
+    <div id="events"></div>
+  </section>
+</main>
+<script src="./board-data.js"></script>
+<script>
 "use strict";
-const data = window.__BOARD_DATA__ || {tasks:[],todos:[],events:[]};
-function add(parent, tag, text) {
-  const node = document.createElement(tag);
-  node.textContent = text;
-  parent.append(node);
-  return node;
-}
+const data = window.__BOARD_DATA__ || {tasks:[], todos:[], events:[]};
+const tasks = Array.isArray(data.tasks) ? data.tasks : [], todos = Array.isArray(data.todos) ? data.todos : [], events = Array.isArray(data.events) ? data.events : [];
 const get = id => document.getElementById(id);
-if(data.generated_at) add(document.querySelector("header"),"small","更新于 "+new Date(data.generated_at).toLocaleString());
-for (const [label, value] of [["待处理", data.todos.filter(t => ["待办","[待确认时间]"].includes(t.status)).length],
-                              ["任务", data.tasks.length], ["成品版本", data.tasks.reduce((n,t)=>n+t.versions.length,0)]]) {
-  add(add(get("stats"), "section", label), "strong", value);
+function el(tag, text, cls){ const n = document.createElement(tag); if(text !== undefined && text !== null) n.textContent = text; if(cls) n.className = cls; return n; }
+function isLate(t){ return t.status === "待办" && Date.now() >= (t.due_at + (t.all_day ? 86400 : 0)) * 1000; }
+function isOpenTodo(t){ return t.status === "待办" || t.status === "[待确认时间]"; }
+function extInfo(name){
+  const ext = (name.includes(".") ? name.split(".").pop() : "FILE").toUpperCase().slice(0, 6);
+  const cls = /^(DOCX?|RTF)$/.test(ext) ? "ext-docx" : /^(XLSX?|CSV)$/.test(ext) ? "ext-xlsx"
+    : ext === "PDF" ? "ext-pdf" : /^PPTX?$/.test(ext) ? "ext-pptx" : /^(HTML?|MD)$/.test(ext) ? "ext-web" : "ext-other";
+  return [ext, cls];
 }
-for (const t of data.todos) {
-  const row = add(get("todos"),"article","#"+t.id+" · "+t.title);
-  add(row,"small",t.status === "[待确认时间]" ? t.status : t.due+" · "+t.status);
-  if(t.status === "待办" && Date.now() >= (t.due_at+(t.all_day ? 86400 : 0))*1000) add(row,"span","逾期").className="badge late";
-  if(t.rrule) add(row,"span","🔁 周期").className="badge";
-  if(t.priority==="high") add(row,"span","高优").className="badge high";
+const taskStates = {
+  collecting:["收件中","run"],queued:["排队中","run"],running:["执行中","run"],publishing:["发布中","run"],
+  waiting_user:["等待补充","wait"],done:["已完成","done"],failed:["失败","late"],cancelled:["已取消","muted"]
+};
+const activeTaskSet = new Set(["collecting","queued","running","publishing","waiting_user"]);
+
+if(data.generated_at) get("hero-badges").prepend(el("span", "快照更新于 " + new Date(data.generated_at).toLocaleString(), "meta-pill"));
+const openCount = todos.filter(isOpenTodo).length, lateCount = todos.filter(isLate).length;
+const doneTasks = tasks.filter(t => t.status === "done").length;
+const versionCount = tasks.reduce((n, t) => n + (t.versions ? t.versions.length : 0), 0);
+
+get("kpi-todo-val").textContent = String(openCount);
+get("kpi-todo-note").textContent = lateCount ? ("其中 " + lateCount + " 项已逾期") : "进度清爽";
+if(lateCount) get("kpi-todo").classList.add("warn-glow");
+get("kpi-task-val").textContent = String(tasks.length);
+get("kpi-task-note").textContent = "已完成 " + doneTasks + " 项";
+get("kpi-ver-val").textContent = String(versionCount);
+
+let todoFilter = "all", taskFilter = "all";
+function makeTabs(id, items, cur, onPick){
+  get(id).replaceChildren(...items.map(([k, label, count]) => {
+    const b = el("button", label + " " + count, "tab" + (k === cur ? " active" : ""));
+    b.type = "button"; b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(k === cur));
+    b.onclick = () => onPick(k); return b;
+  }));
 }
-for (const task of data.tasks) {
-  const row = add(get("tasks"), "article", "T" + String(task.id).padStart(3,"0") + " · " + task.title);
-  const states={collecting:"收件中",queued:"排队中",running:"执行中",done:"已完成",failed:"失败",waiting_user:"等待补充",publishing:"发布中",cancelled:"已取消"};
-  add(row,"small",states[task.status] || task.status);
-  if(task.versions.length) add(row,"span",task.versions.map(v=>"v"+v.version).join(" → ")).className="version";
-  for (const v of task.versions) {
-    const version = add(row, "small", "v" + v.version);
-    for (const f of v.files) {
-      if (f.href.startsWith("./artifacts/")) {
-        const a=add(version,"a",f.name);
-        a.href=f.href; a.target="_blank"; a.rel="noopener";
-        add(version,"span",f.name.split(".").pop().toUpperCase()).className="badge";
+
+function renderTodos(){
+  const list = todoFilter === "open" ? todos.filter(isOpenTodo) : todoFilter === "late" ? todos.filter(isLate) : todos;
+  makeTabs("todo-tabs", [["all","全部",todos.length],["open","待处理",openCount],["late","逾期",lateCount]], todoFilter, k => { todoFilter = k; renderTodos(); });
+  if(!list.length){ get("todos").replaceChildren(el("div", todoFilter === "late" ? "太棒了，当前没有逾期待办" : "暂无符合条件的待办", "empty")); return; }
+  get("todos").replaceChildren(...list.map(t => {
+    const row = el("article", "", "item" + (!isOpenTodo(t) ? " done-item" : "")), top = el("div", "", "row-top"), title = el("div", "", "title");
+    title.append(el("span", "#" + t.id, "tid"), document.createTextNode(t.title));
+    const stCls = t.status === "已完成" ? "done" : t.status === "[待确认时间]" ? "wait" : t.status === "已取消" ? "muted" : "run";
+    top.append(title, el("span", t.status, "pill " + stCls)); row.append(top);
+    const meta = el("div", "", "meta-row");
+    if(t.status !== "[待确认时间]" && t.due) meta.append(el("span", "截止 " + t.due));
+    if(isLate(t)) meta.append(el("span", "逾期", "pill late"));
+    if(t.rrule) meta.append(el("span", "🔁 周期", "pill muted"));
+    if(t.priority === "high") meta.append(el("span", "高优", "pill high"));
+    if(meta.childNodes.length) row.append(meta);
+    return row;
+  }));
+}
+
+function renderTasks(){
+  const runList = tasks.filter(t => activeTaskSet.has(t.status)), doneList = tasks.filter(t => t.status === "done");
+  const list = taskFilter === "done" ? doneList : taskFilter === "active" ? runList : tasks;
+  makeTabs("task-tabs", [["all","全部",tasks.length],["done","已完成",doneList.length],["active","进行中",runList.length]], taskFilter, k => { taskFilter = k; renderTasks(); });
+  if(!list.length){ get("tasks").replaceChildren(el("div", "暂无符合条件的任务", "empty")); return; }
+  get("tasks").replaceChildren(...list.map(task => {
+    const row = el("article", "", "item"), top = el("div", "", "row-top"), title = el("div", "", "title");
+    title.append(el("span", "T" + String(task.id).padStart(3, "0"), "tid"), document.createTextNode(task.title));
+    const [label, cls] = taskStates[task.status] || [task.status, "muted"];
+    top.append(title, el("span", label, "pill " + cls)); row.append(top);
+    const vers = Array.isArray(task.versions) ? task.versions : [];
+    if(vers.length){
+      const meta = el("div", "", "meta-row"); meta.append(el("span", vers.map(v => "v" + v.version).join(" → "), "chain")); row.append(meta);
+      const vList = el("div", "", "ver-list");
+      for(const v of vers){
+        const vRow = el("div", "", "ver-row"); vRow.append(el("span", "v" + v.version, "ver-tag"));
+        for(const f of (v.files || [])){
+          if(f.href && f.href.startsWith("./artifacts/")){
+            const [ext, extCls] = extInfo(f.name), a = el("a", "", "art-link");
+            a.href = f.href; a.target = "_blank"; a.rel = "noopener";
+            a.append(el("span", ext, "ext " + extCls), document.createTextNode(f.name)); vRow.append(a);
+          }
+        }
+        vList.append(vRow);
       }
+      row.append(vList);
     }
+    return row;
+  }));
+}
+
+get("event-count").textContent = events.length + " 条记录";
+if(!events.length){ get("events").replaceChildren(el("div", "暂无动态记录", "empty")); }
+else{
+  const tl = el("div", "", "timeline");
+  for(const e of events){
+    const item = el("article", "", "tl-item");
+    item.append(el("div", e.date_local + " · " + e.time_local, "tl-time"), el("div", e.markdown_line, "tl-text"));
+    tl.append(item);
   }
+  get("events").replaceChildren(tl);
 }
-for (const e of data.events) {
-  add(add(get("events"), "article", e.markdown_line), "small", e.date_local + " · " + e.time_local);
-}
-for (const [id, label] of [["todos","暂无待办"],["tasks","暂无任务"],["events","暂无动态"]]) {
-  if (!data[id].length) add(get(id), "small", label);
-}
-</script></html>
+renderTodos(); renderTasks();
+</script>
+</body>
+</html>

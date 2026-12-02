@@ -1,32 +1,32 @@
 # 大统领 Datongling
 
-**第一次使用？** 见 [上手教程.md](./上手教程.md)。
+本地优先的个人办公与提醒小助手：甩进聊天记录或文件，产出 Word / Excel / PDF / PPT，保留每一版历史，按点提醒待办。
 
-1. Windows 双击 `安装.cmd`。安装器用当前账户准备环境、离线体检并启动工作台，安装完成自动打开工作台，以后登录自动运行。预览用 `安装.cmd --dry-run`。首次安装需要联网，未安装 uv 时需要 WinGet。
-2. API Key 与本机 Agent 双模即用。默认先试已配 Key 的 HTTP 供应商，再调用本机已安装并登录的 Codex、agy、Claude Code、Gemini CLI 或 OpenCode。零 Key 可直接派活，本机识图走 Codex。
-   工作台可查看通道状态、保存 Key 和测试连接。「已就绪」表示发现可执行文件，测试成功才表示登录与模型可用。
-   在 `config.toml` 的 `[routes]` 调整「供应商/模型」，`default` 沿用 CLI 默认模型。`[providers.<名称>]` 可设 `executable_env` 指向存放程序路径的环境变量。`[timeouts].cli_seconds` 默认 90 秒。
-   本地 HTTP 可把 `ollama/已安装模型名` 加入路由，LM Studio 可设 `base_url = "http://127.0.0.1:1234/v1"`。环回端口支持免 Key。已有自定义配置可从 `config.example.toml` 复制所需通道和路由。
-3. 打开 <http://127.0.0.1:18765> 派活或分批拖入文件，按 Ctrl+Enter 发送。PowerShell 也可单次运行：
+**第一次使用？** 3 分钟保姆级指南见 [上手教程.md](./上手教程.md)。
+
+1. **Windows 30 秒开跑**：双击 `安装.cmd`。自动配好环境、离线体检并静默常驻后台，装完自动打开工作台（开机自启；预览计划可用 `安装.cmd --dry-run`）。首次安装需联网，未装 `uv` 时需 WinGet。
+2. **双模接活，零 Key 也能跑**：默认先尝试已配 Key 的 API 供应商，再自动接力本机已登录的 Codex、Antigravity（`agy`）、Claude Code、Gemini CLI 或 OpenCode（本机读图走 Codex）。
+   工作台右侧「模型大脑」可一眼查看各通道状态、保存 Key 并点击「测试连接」。「已就绪」说明已找到程序，测试通过才表示登录和模型可用。
+   可在 `config.toml` 的 `[routes]` 调整「供应商/模型」顺序（`default` 沿用 CLI 默认模型），`[providers.<名称>]` 支持用 `executable_env` 指定自定义路径，`[timeouts].cli_seconds` 默认 90 秒。
+   本地模型可把 `ollama/已安装模型名` 加进路由，LM Studio 可设 `base_url = "http://127.0.0.1:1234/v1"`，本机地址免填 Key。
+3. **打开工作台或命令行派活**：访问 <http://127.0.0.1:18765> 打字、选灵感气泡或拖入多附件，按 `Ctrl+Enter` 发送。也支持 PowerShell 单次调用：
 
 ```powershell
 $env:UV_PROJECT_ENVIRONMENT = Join-Path $env:LOCALAPPDATA 'Datongling\venv'
 uv run --frozen datongling ask "整理合同要点并周五提醒我" -f 合同.pdf
 ```
 
-**后台与排障**　在上述 PowerShell 中运行 `uv run --frozen datongling bg status`；将 `status` 换成 `stop` 或 `start` 可停止或启动。运行 `uv run --frozen datongling check` 可离线体检，服务日志在 `data/logs/app.log`。双击 `卸载.cmd` 停止服务并移除登录任务，保留数据和环境。
+**后台管理与体检**：在上述 PowerShell 运行 `uv run --frozen datongling bg status`（换成 `stop` / `start` 启停）；运行 `uv run --frozen datongling check` 离线体检；日志位于 `./data/logs/app.log`。双击 `卸载.cmd` 停服务并移除自启，数据与环境完整保留。
 
-**QQ**　在 `config.toml` 启用 `onebot.enabled`，填写 NapCat 正向 WebSocket 地址和 QQ 用户、群白名单，在 `.env` 填 `ONEBOT_ACCESS_TOKEN`。群内 @机器人或使用 `/dt`。
+**企微与 QQ 派活**：企微在 `config.toml` 开启 `wecom.enabled`、填 `whitelist.wecom_users`，并在 `.env` 填 `WECOM_BOT_ID` / `WECOM_BOT_SECRET`。QQ 开启 `onebot.enabled`、填 NapCat 正向 WebSocket 地址与 `whitelist.qq_users` / `qq_groups`，`.env` 填 `ONEBOT_ACCESS_TOKEN`（群内 `@机器人` 或 `/dt`）。
 
-**企微**　启用 `wecom.enabled`，填写 `whitelist.wecom_users`，在 `.env` 填 `WECOM_BOT_ID` 与 `WECOM_BOT_SECRET`。
+**模板套用、改稿与周期**：上传空白表格或合同模板并附上材料即可按原样式填空；带上原任务号（如 `T001`）跨天改稿自动留存 `v1 → v2`。支持自然语言设每周/每月周期提醒，完成自动顺延、取消即终止。
 
-**模板与周期**　上传公司表单或合同，说明“套用模板”并附填写材料。后续可指定原任务编号改稿。支持每周一、三等周期提醒，完成后自动顺延，取消后终止。
+**离线看板与手机预览**：双击 `./data/看板.html` 断网也能看全局；工作台「打开全局看板 ↗」提供 7 天有效只读链接。渠道发文件受限时，可配 `[web].public_base_url` 自动推送手机预览链接。
 
-**手机查看**　工作台的「打开看板」提供七天有效的只读链接。渠道附件受限时，可用 `[web].public_base_url` 指定手机可达的服务地址以接收预览链接。
+**自动备份与迁移**：每日晚报自动热备数据库（保留 7 份），也可手动跑 `datongling backup`。整套迁往 Linux 时，先停旧服务再完整复制 `./data/`，在同版本项目配好 `.env` 和 `config.toml` 后运行 `uv sync --frozen && uv run --frozen datongling serve`。
 
-**备份与迁移**　晚报时自动在线备份数据库，也可运行 `datongling backup`，保留最近七份。完整迁移时先停止服务并等单次 CLI 任务结束，再完整复制 `data/`。在 Linux 同版本项目中放回该目录，另行配置 `.env` 和 `config.toml`，运行 `uv sync --frozen && uv run --frozen datongling serve`。历史成品、索引与未完待办随数据目录恢复。
-
-**Docker**　在 Linux 项目目录设置 `web.host = "0.0.0.0"` 并配置 `WEB_TOKEN` 后运行：
+**Docker 部署**：在 Linux 配置 `web.host = "0.0.0.0"` 与 `WEB_TOKEN` 后运行：
 
 ```sh
 docker build -t datongling .
