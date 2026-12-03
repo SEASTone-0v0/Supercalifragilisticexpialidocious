@@ -60,7 +60,11 @@
       --st-done: #257052;
       --st-failed: #B43A32;
 
+      --toast-bg: #23211C;
+      --toast-ink: #F5F2EB;
+
       --shadow-card: 0 1px 2px rgba(29, 28, 24, 0.04), 0 4px 14px rgba(29, 28, 24, 0.03);
+      --shadow-toast: 0 8px 24px rgba(29, 28, 24, 0.22);
       --radius-lg: 14px;
       --radius-md: 10px;
       --radius-sm: 6px;
@@ -117,7 +121,11 @@
         --st-done: #50B48A;
         --st-failed: #E06D65;
 
+        --toast-bg: #ECE8DF;
+        --toast-ink: #141412;
+
         --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25), 0 6px 18px rgba(0, 0, 0, 0.18);
+        --shadow-toast: 0 10px 28px rgba(0, 0, 0, 0.45);
       }
     }
 
@@ -172,7 +180,11 @@
       --st-done: #50B48A;
       --st-failed: #E06D65;
 
+      --toast-bg: #ECE8DF;
+      --toast-ink: #141412;
+
       --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25), 0 6px 18px rgba(0, 0, 0, 0.18);
+      --shadow-toast: 0 10px 28px rgba(0, 0, 0, 0.45);
     }
 
     :root[data-theme="light"] {
@@ -201,6 +213,12 @@
       font-size: inherit;
       color: inherit;
       cursor: pointer;
+    }
+
+    button:focus-visible,
+    [tabindex="0"]:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
     }
 
     .mono, .num, code {
@@ -298,6 +316,10 @@
       white-space: nowrap;
     }
 
+    .print-only-tag {
+      display: none;
+    }
+
     .brand-meta {
       font-size: 12px;
       color: var(--ink-muted);
@@ -386,11 +408,6 @@
       border-color: var(--border-strong);
     }
 
-    .btn:focus-visible {
-      outline: 2px solid var(--accent);
-      outline-offset: 2px;
-    }
-
     .btn:disabled {
       opacity: 0.45;
       cursor: not-allowed;
@@ -431,6 +448,7 @@
       border-radius: 8px;
       padding: 2px;
       gap: 2px;
+      flex-shrink: 0;
     }
 
     .segmented button {
@@ -443,6 +461,10 @@
       border-radius: 6px;
       transition: background-color 0.15s ease, color 0.15s ease;
       white-space: nowrap;
+    }
+
+    .segmented button:hover:not(:disabled):not(.active) {
+      color: var(--ink-primary);
     }
 
     .segmented button.active {
@@ -517,6 +539,7 @@
       color: var(--accent);
       font-weight: 600;
       flex-shrink: 0;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
     }
 
     .btn-copy:hover {
@@ -972,6 +995,132 @@
       flex-wrap: wrap;
     }
 
+    /* Search & Sort Controls (V1.1) */
+    .board-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 9px;
+      flex-wrap: wrap;
+    }
+
+    .search-box {
+      position: relative;
+      flex: 1 1 210px;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+    }
+
+    .search-icon {
+      position: absolute;
+      left: 10px;
+      color: var(--ink-muted);
+      pointer-events: none;
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .search-input {
+      width: 100%;
+      height: 32px;
+      padding: 0 54px 0 30px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      color: var(--ink-primary);
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      outline: none;
+      transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .search-input::placeholder {
+      color: var(--ink-muted);
+    }
+
+    .search-input:hover {
+      border-color: var(--border-strong);
+    }
+
+    .search-input:focus {
+      background: var(--bg-card);
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+
+    .search-input::-webkit-search-cancel-button {
+      -webkit-appearance: none;
+      appearance: none;
+    }
+
+    .search-kbd {
+      position: absolute;
+      right: 8px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      line-height: 1;
+      padding: 3px 6px;
+      border-radius: 5px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-strong);
+      color: var(--ink-muted);
+      pointer-events: none;
+      transition: opacity 0.15s ease;
+    }
+
+    .search-input:focus ~ .search-kbd,
+    .search-box.has-query .search-kbd {
+      opacity: 0;
+    }
+
+    .search-clear {
+      position: absolute;
+      right: 6px;
+      width: 22px;
+      height: 22px;
+      border-radius: 5px;
+      border: none;
+      background: transparent;
+      color: var(--ink-muted);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .search-box.has-query .search-clear {
+      display: inline-flex;
+    }
+
+    .search-clear:hover {
+      background: var(--bg-hover);
+      color: var(--ink-primary);
+    }
+
+    .search-hl {
+      background: var(--warn-soft);
+      color: var(--ink-primary);
+      border-radius: 3px;
+      padding: 0 2px;
+      font-weight: 600;
+    }
+
+    .sort-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .sort-label {
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      white-space: nowrap;
+    }
+
     .filter-summary-bar {
       display: flex;
       align-items: center;
@@ -1310,7 +1459,7 @@
       white-space: nowrap;
     }
 
-    /* ===== Module D: Four Guards & Tiered Memory ===== */
+    /* ===== Module D: Four Guards, Backup Snapshots & Tiered Memory ===== */
     .injection-panel {
       background: var(--bg-subtle);
       border: 1px solid var(--border-soft);
@@ -1430,6 +1579,210 @@
       line-height: 1.4;
     }
 
+    /* Shadow Backup & Quick Recovery (V1.1) */
+    #modD {
+      gap: 13px;
+    }
+
+    .backup-panel {
+      gap: 8px;
+    }
+
+    .backup-top-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .backup-title-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+    }
+
+    .backup-metrics-line {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .btn-mini-copy {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      padding: 3px 8px;
+      font-size: 11px;
+      font-weight: 600;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--accent);
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .btn-mini-copy:hover {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+    }
+
+    .btn-mini-copy.btn-doctor {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent);
+    }
+
+    .btn-mini-copy.btn-doctor:hover {
+      background: var(--bg-card);
+      border-color: var(--accent);
+    }
+
+    .btn-mini-copy.copied {
+      color: var(--ok);
+      background: var(--ok-soft);
+      border-color: var(--ok-border);
+    }
+
+    .snapshot-section {
+      border-top: 1px dashed var(--border);
+      padding-top: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .snapshot-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+      font-weight: 600;
+      flex-wrap: wrap;
+    }
+
+    .snapshot-head small {
+      font-weight: 400;
+      font-size: 11px;
+      color: var(--ink-muted);
+    }
+
+    .snapshot-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      max-height: 224px;
+      overflow-y: auto;
+      scrollbar-width: thin;
+      scrollbar-color: var(--border-strong) transparent;
+    }
+
+    .snapshot-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 8px;
+      border-radius: 8px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-soft);
+      min-width: 0;
+      transition: border-color 0.15s ease;
+    }
+
+    .snapshot-row:hover {
+      border-color: var(--border-strong);
+    }
+
+    .snapshot-main {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+
+    .snapshot-file-line {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .snapshot-file {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-primary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+
+    .snapshot-meta {
+      display: flex;
+      align-items: center;
+      gap: 3px 6px;
+      font-size: 10.5px;
+      color: var(--ink-muted);
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .snapshot-id {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--ink-secondary);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-soft);
+      border-radius: 4px;
+      padding: 0 5px;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .snapshot-empty {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 9px;
+      border-radius: 8px;
+      background: var(--bg-card);
+      border: 1px dashed var(--border);
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      flex-wrap: wrap;
+    }
+
+    .tombstone-strip {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 9px 12px;
+    }
+
+    .tombstone-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px 10px;
+      flex-wrap: wrap;
+    }
+
     .guard-matrix {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1484,13 +1837,99 @@
       overflow-wrap: anywhere;
     }
 
-    /* ===== Footer ===== */
+    /* ===== Footer & Keyboard Hints ===== */
     .footer {
       text-align: center;
       font-size: 11.5px;
       color: var(--ink-muted);
       padding: 4px 8px 8px;
-      line-height: 1.6;
+      line-height: 1.65;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .kbd-hints {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px 12px;
+      flex-wrap: wrap;
+      font-size: 11px;
+      color: var(--ink-muted);
+    }
+
+    .kbd-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+    }
+
+    .kbd-key {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 5px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      line-height: 1;
+      color: var(--ink-secondary);
+      background: var(--bg-card);
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      box-shadow: 0 1px 0 var(--border);
+    }
+
+    /* ===== Subtle Copy / Action Toast ===== */
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 20px;
+      transform: translate(-50%, 10px);
+      background: var(--toast-bg);
+      color: var(--toast-ink);
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      box-shadow: var(--shadow-toast);
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      max-width: calc(100vw - 32px);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.18s ease, transform 0.18s ease;
+      z-index: 90;
+    }
+
+    .toast.visible {
+      opacity: 1;
+      transform: translate(-50%, 0);
+    }
+
+    .toast-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--ok);
+      flex-shrink: 0;
+    }
+
+    /* ===== Reduced Motion ===== */
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
     }
 
     /* ===== Responsive Breakpoints ===== */
@@ -1569,6 +2008,144 @@
         width: 100%;
         justify-content: space-between;
       }
+
+      .sort-group {
+        width: 100%;
+        justify-content: space-between;
+      }
+
+      .snapshot-row {
+        align-items: flex-start;
+      }
+    }
+
+    /* ===== Print / Export PDF Checklist Style (V1.1) ===== */
+    @media print {
+      @page {
+        size: auto;
+        margin: 11mm 10mm;
+      }
+
+      :root,
+      :root[data-theme="dark"],
+      :root[data-theme="light"],
+      :root[data-theme="system"] {
+        color-scheme: light !important;
+        --bg-canvas: #FFFFFF !important;
+        --bg-card: #FFFFFF !important;
+        --bg-subtle: #F7F7F5 !important;
+        --bg-hover: #F0F0EC !important;
+        --bg-pill: #F2F2EE !important;
+        --ink-primary: #111111 !important;
+        --ink-secondary: #383834 !important;
+        --ink-muted: #5A5A54 !important;
+        --border: #C8C8C2 !important;
+        --border-soft: #DCDCD6 !important;
+        --border-strong: #9E9E96 !important;
+        --accent: #1B4956 !important;
+        --accent-soft: #EDF4F6 !important;
+        --accent-border: #9AC0CA !important;
+        --ok: #1A5C40 !important;
+        --ok-soft: #EDF6F1 !important;
+        --ok-border: #96C9B2 !important;
+        --warn: #8E4F05 !important;
+        --warn-soft: #FCF4E8 !important;
+        --warn-border: #DFB57D !important;
+        --danger: #9B2820 !important;
+        --danger-soft: #FCEEEC !important;
+        --danger-border: #DF9E99 !important;
+        --info: #224C70 !important;
+        --info-soft: #EEF4FA !important;
+        --info-border: #9DBAD4 !important;
+        --shadow-card: none !important;
+      }
+
+      html, body {
+        background: #FFFFFF !important;
+        color: #111111 !important;
+        font-size: 12px;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+
+      .shell {
+        max-width: none;
+        padding: 0;
+        gap: 10px;
+      }
+
+      .toolbar,
+      .board-controls,
+      .reset-link,
+      .btn-copy,
+      .btn-mini-copy,
+      .kbd-hints,
+      .toast,
+      #demoCmdBox {
+        display: none !important;
+      }
+
+      .print-only-tag {
+        display: inline-flex !important;
+        align-items: center;
+        font-size: 10.5px;
+        font-weight: 600;
+        color: #111111;
+        border: 1px solid #888882;
+        border-radius: 999px;
+        padding: 1px 7px;
+      }
+
+      .masthead,
+      .card,
+      .notice-banner {
+        box-shadow: none !important;
+        border-color: #BEBEB8 !important;
+        opacity: 1 !important;
+      }
+
+      .cockpit-grid {
+        display: block;
+      }
+
+      .card {
+        margin-bottom: 10px;
+        padding: 12px 14px;
+        gap: 10px;
+        break-inside: avoid-page;
+        page-break-inside: avoid;
+      }
+
+      .card.anomaly-focus-dim {
+        opacity: 1 !important;
+      }
+
+      .task-list,
+      .snapshot-list {
+        max-height: none !important;
+        overflow: visible !important;
+        padding-right: 0 !important;
+      }
+
+      .task-item,
+      .handoff-box,
+      .triage-box,
+      .def-box,
+      .snapshot-row,
+      .guard-chip,
+      .run-row {
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+
+      .task-title {
+        white-space: normal;
+      }
+
+      .footer {
+        padding-top: 6px;
+        border-top: 1px solid #CCCCCC;
+      }
     }
   </style>
 </head>
@@ -1592,6 +2169,7 @@
             <div class="brand-title-row">
               <h1 class="brand-title" id="brandTitle">大统领 · 管家驾驶舱</h1>
               <span class="core-tag" id="hostVersionTag">DSH 核心五件套</span>
+              <span class="print-only-tag" id="printModeTag">体检归档单</span>
             </div>
             <div class="brand-meta">
               <span id="scanTimeText">最近晨检：—</span>
@@ -1604,7 +2182,7 @@
       </div>
 
       <div class="toolbar">
-        <button type="button" class="btn btn-anomaly" id="btnAnomalyToggle" aria-pressed="false" title="仅筛选显示软门禁与异常项">
+        <button type="button" class="btn btn-anomaly" id="btnAnomalyToggle" aria-pressed="false" title="仅筛选显示软门禁与异常项 (快捷键 E)">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
             <line x1="12" y1="9" x2="12" y2="13"></line>
@@ -1614,12 +2192,12 @@
           <span class="count-chip num" id="anomalyTotalChip">0</span>
         </button>
 
-        <div class="segmented" role="group" aria-label="数据源切换">
-          <button type="button" id="btnModeLive">实时数据</button>
-          <button type="button" id="btnModeDemo">演示样本</button>
+        <div class="segmented" role="group" aria-label="数据源切换 (快捷键 M)">
+          <button type="button" id="btnModeLive" aria-pressed="false">实时数据</button>
+          <button type="button" id="btnModeDemo" aria-pressed="false">演示样本</button>
         </div>
 
-        <button type="button" class="btn" id="btnThemeToggle" title="切换外观主题：跟随系统 / 浅色 / 深色">
+        <button type="button" class="btn" id="btnThemeToggle" title="切换外观主题：跟随系统 / 浅色 / 深色 (快捷键 D)">
           <span id="themeIcon" aria-hidden="true"></span>
           <span id="themeLabel">跟随系统</span>
         </button>
@@ -1637,7 +2215,7 @@
         <span id="demoNoticeCopy"></span>
       </div>
       <div class="cmd-box" id="demoCmdBox">
-        <code class="cmd-code" id="refreshCmdText">python runtime-components/执行器/morning-scan.py</code>
+        <code class="cmd-code" id="refreshCmdText">python -B runtime-components/执行器/morning-scan.py</code>
         <button type="button" class="btn-copy" id="btnCopyCmd">复制命令</button>
       </div>
     </div>
@@ -1720,6 +2298,40 @@
         </div>
 
         <div>
+          <div class="board-controls">
+            <div class="search-box" id="boardSearchBox">
+              <span class="search-icon" aria-hidden="true">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="11" cy="11" r="8"></circle>
+                  <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                </svg>
+              </span>
+              <input
+                type="search"
+                id="boardSearchInput"
+                class="search-input"
+                placeholder="搜卡片 ID 或标题…"
+                autocomplete="off"
+                spellcheck="false"
+                aria-label="按卡片 ID 或标题搜索"
+              >
+              <span class="search-kbd" aria-hidden="true">/</span>
+              <button type="button" class="search-clear" id="btnClearSearch" title="清空搜索 (Esc)" aria-label="清空搜索">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="18" y1="6" x2="6" y2="18"></line>
+                  <line x1="6" y1="6" x2="18" y2="18"></line>
+                </svg>
+              </button>
+            </div>
+            <div class="sort-group">
+              <span class="sort-label">排序</span>
+              <div class="segmented" role="group" aria-label="卡片排序方式">
+                <button type="button" id="btnSortAnomaly" class="active" aria-pressed="true">异常优先</button>
+                <button type="button" id="btnSortUpdated" aria-pressed="false">最近更新</button>
+              </div>
+            </div>
+          </div>
+
           <div class="filter-summary-bar" style="margin-bottom:8px;">
             <span class="section-label" style="margin-bottom:0;">
               <span>卡片摘要</span>
@@ -1761,6 +2373,11 @@
           </div>
           <div class="tier-list" id="routingTierList"></div>
         </div>
+
+        <div class="card-footnote">
+          <span>日账本按单次调用结算，订阅模型免计日限额；启动前自动降级</span>
+          <span class="mono">budget-report.py · 7d 滚存</span>
+        </div>
       </section>
 
       <!-- 模块 D：四道护栏与分层记忆防线 -->
@@ -1786,10 +2403,9 @@
           <div class="inj-grid" id="injectionGrid"></div>
         </div>
 
-        <div class="defense-2col">
-          <div class="def-box" id="backupBox"></div>
-          <div class="def-box" id="tombstoneBox"></div>
-        </div>
+        <div class="def-box backup-panel" id="backupBox"></div>
+
+        <div class="def-box tombstone-strip" id="tombstoneBox"></div>
 
         <div>
           <div class="section-label">
@@ -1810,8 +2426,24 @@
     </main>
 
     <footer class="footer">
-      大统领 · 管家驾驶舱（纯静态零后台本地运行）· 所有私人数据仅留 <code class="mono">DSH_CHIEF_HOME</code> 绝不入仓 · 证据口径：实测 / 推断 / 未测 / 未验证
+      <div>
+        大统领 · 管家驾驶舱（纯静态零后台本地运行）· 所有私人数据仅留 <code class="mono">DSH_CHIEF_HOME</code> 绝不入仓 · 证据口径：实测 / 推断 / 未测 / 未验证
+      </div>
+      <div class="kbd-hints" aria-label="页面快捷键说明">
+        <span class="kbd-item"><kbd class="kbd-key">/</kbd><span>搜索卡片</span></span>
+        <span class="kbd-item"><kbd class="kbd-key">E</kbd><span>仅看异常</span></span>
+        <span class="kbd-item"><kbd class="kbd-key">D</kbd><span>切换外观</span></span>
+        <span class="kbd-item"><kbd class="kbd-key">M</kbd><span>实时/演示</span></span>
+        <span class="kbd-item"><kbd class="kbd-key">Esc</kbd><span>清空筛选</span></span>
+        <span class="kbd-item"><kbd class="kbd-key">Ctrl+P</kbd><span>导出体检单</span></span>
+      </div>
     </footer>
+  </div>
+
+  <!-- 轻反馈气泡 -->
+  <div class="toast" id="toastBanner" role="status" aria-live="polite">
+    <span class="toast-dot" aria-hidden="true"></span>
+    <span id="toastText"></span>
   </div>
 
   <!-- 同目录实时数据注入（file:// 协议零 CORS 限制；文件缺失时自动回退至演示样本） -->
@@ -1820,6 +2452,10 @@
   <script>
     (function () {
       "use strict";
+
+      const CMD_DOCTOR = "python -B tools/install_local.py doctor";
+      const CMD_BACKUPS = "python -B tools/install_local.py backups";
+      const CMD_RESTORE_PREFIX = "python -B tools/install_local.py restore ";
 
       /* ===== 1. 内置脱敏示例样本（Demo 模式） ===== */
       const DEMO_DATA = {
@@ -2034,7 +2670,13 @@
             usedBytes: 19241369,
             maxMB: 200,
             ttlDays: 14,
-            dedupMin: 10
+            dedupMin: 10,
+            recentSnapshots: [
+              { id: "20261203-0815-7f3a1c", fileName: "config.json", sizeBytes: 2148, savedAt: "2026-12-03T08:15:22+08:00" },
+              { id: "20261203-0742-9c12e4", fileName: "handoff.md", sizeBytes: 1624, savedAt: "2026-12-03T07:42:10+08:00" },
+              { id: "20261202-2218-3b8d05", fileName: "habits.md", sizeBytes: 1180, savedAt: "2026-12-02T22:18:45+08:00" },
+              { id: "20261202-1904-e5a610", fileName: "board-snapshot.json", sizeBytes: 14820, savedAt: "2026-12-02T19:04:08+08:00" }
+            ]
           },
           tombstone: {
             count: 14,
@@ -2110,8 +2752,13 @@
         filterStatus: null,
         filterTag: null,
         filterAnomaly: null,
-        filterCardId: null
+        filterCardId: null,
+        searchQuery: "",
+        sortBy: "anomaly"
       };
+
+      let toastTimer = null;
+      let printSnapshotState = null;
 
       /* ===== 3. 工具函数 ===== */
       function readStoredTheme() {
@@ -2135,6 +2782,25 @@
           .replace(/>/g, "&gt;")
           .replace(/"/g, "&quot;")
           .replace(/'/g, "&#39;");
+      }
+
+      function highlightMatch(text, query) {
+        const str = String(text == null ? "" : text);
+        const q = String(query || "").trim();
+        if (!q) return esc(str);
+        const lower = str.toLowerCase();
+        const qLower = q.toLowerCase();
+        let out = "";
+        let cursor = 0;
+        let idx = lower.indexOf(qLower, cursor);
+        while (idx !== -1) {
+          out += esc(str.slice(cursor, idx));
+          out += '<mark class="search-hl">' + esc(str.slice(idx, idx + q.length)) + "</mark>";
+          cursor = idx + q.length;
+          idx = lower.indexOf(qLower, cursor);
+        }
+        out += esc(str.slice(cursor));
+        return out;
       }
 
       function num(value, fallback) {
@@ -2162,6 +2828,13 @@
         return isoStr.slice(0, 16);
       }
 
+      function formatCompactTime(isoStr) {
+        if (!isoStr || typeof isoStr !== "string") return "—";
+        const match = isoStr.match(/^\d{4}-(\d{2}-\d{2})[T ](\d{2}:\d{2})/);
+        if (match) return match[1] + " " + match[2];
+        return formatTime(isoStr);
+      }
+
       function formatShortDate(isoStr) {
         if (!isoStr || typeof isoStr !== "string") return "—";
         const match = isoStr.match(/^\d{4}-(\d{2}-\d{2})/);
@@ -2173,6 +2846,56 @@
         if (v <= 0) return "—";
         if (v < 1000) return v + "ms";
         return (v / 1000).toFixed(1) + "s";
+      }
+
+      function sanitizeSnapshotId(raw) {
+        if (typeof raw !== "string") return "";
+        const trimmed = raw.trim();
+        return /^[a-zA-Z0-9._-]{1,64}$/.test(trimmed) ? trimmed : "";
+      }
+
+      function sanitizeFileName(raw) {
+        if (typeof raw !== "string") return "未命名文件";
+        const stripped = raw.replace(/^.*[/\\]/, "").replace(/[\r\n\t]+/g, " ").trim();
+        return stripped ? stripped.slice(0, 80) : "未命名文件";
+      }
+
+      function showToast(message) {
+        const banner = document.getElementById("toastBanner");
+        const textEl = document.getElementById("toastText");
+        if (!banner || !textEl) return;
+        textEl.textContent = message;
+        banner.classList.add("visible");
+        if (toastTimer) window.clearTimeout(toastTimer);
+        toastTimer = window.setTimeout(function () {
+          banner.classList.remove("visible");
+        }, 1900);
+      }
+
+      function copyWithFeedback(text, btn, toastMsg) {
+        const markCopied = function () {
+          if (btn) {
+            const labelEl = btn.querySelector(".copy-label") || btn;
+            if (!btn.dataset.origLabel) btn.dataset.origLabel = labelEl.textContent;
+            if (btn._copyTimer) window.clearTimeout(btn._copyTimer);
+            labelEl.textContent = "已复制";
+            btn.classList.add("copied");
+            btn._copyTimer = window.setTimeout(function () {
+              labelEl.textContent = btn.dataset.origLabel || "复制";
+              btn.classList.remove("copied");
+            }, 1600);
+          }
+          if (toastMsg) showToast(toastMsg);
+        };
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          navigator.clipboard.writeText(text).then(markCopied).catch(function () {
+            fallbackCopy(text);
+            markCopied();
+          });
+        } else {
+          fallbackCopy(text);
+          markCopied();
+        }
       }
 
       function getActiveData() {
@@ -2249,6 +2972,20 @@
 
         const totalAnomalies = anomalyCardCount + (circuitOpens > 0 ? 1 : 0) + (budgetExceeded ? 1 : 0);
 
+        const rawSnapshots = Array.isArray(backup.recentSnapshots) ? backup.recentSnapshots : [];
+        const recentSnapshots = rawSnapshots
+          .filter(function (s) { return s && typeof s === "object"; })
+          .map(function (s) {
+            return {
+              id: sanitizeSnapshotId(s.id),
+              fileName: sanitizeFileName(s.fileName),
+              sizeBytes: Math.max(0, num(s.sizeBytes, 0)),
+              savedAt: typeof s.savedAt === "string" ? s.savedAt : ""
+            };
+          })
+          .filter(function (s) { return Boolean(s.id); })
+          .slice(0, 5);
+
         return {
           generatedAt: d.generatedAt || "",
           timezone: d.timezone || "Asia/Shanghai",
@@ -2320,7 +3057,8 @@
               usedBytes: num(backup.usedBytes, num(defense.backup_bytes, 0)),
               maxMB: num(backup.maxMB, 200),
               ttlDays: num(backup.ttlDays, 14),
-              dedupMin: num(backup.dedupMin, 10)
+              dedupMin: num(backup.dedupMin, 10),
+              recentSnapshots: recentSnapshots
             },
             tombstone: {
               count: num(tomb.count, 0),
@@ -2369,6 +3107,8 @@
         document.getElementById("hostVersionTag").textContent = data.hostVersion;
         document.getElementById("scanTimeText").textContent = "最近晨检：" + formatTime(data.generatedAt);
         document.getElementById("tzText").textContent = "时区：" + data.timezone;
+        document.getElementById("printModeTag").textContent =
+          "体检归档单 · " + (state.mode === "live" ? "本地实况" : "演示样本");
 
         const healthEl = document.getElementById("healthCluster");
         const st = data.health.status;
@@ -2410,9 +3150,12 @@
         const btnLive = document.getElementById("btnModeLive");
         const btnDemo = document.getElementById("btnModeDemo");
         btnLive.disabled = !hasLiveData;
-        btnLive.title = hasLiveData ? "查看同目录 board-data.js 实时数据" : "同目录尚未生成 board-data.js";
+        btnLive.title = hasLiveData ? "查看同目录 board-data.js 实时数据 (快捷键 M)" : "同目录尚未生成 board-data.js";
+        btnDemo.title = "查看内置脱敏演示样本 (快捷键 M)";
         btnLive.classList.toggle("active", state.mode === "live");
         btnDemo.classList.toggle("active", state.mode === "demo");
+        btnLive.setAttribute("aria-pressed", state.mode === "live" ? "true" : "false");
+        btnDemo.setAttribute("aria-pressed", state.mode === "demo" ? "true" : "false");
 
         const banner = document.getElementById("demoNoticeBanner");
         const copyEl = document.getElementById("demoNoticeCopy");
@@ -2423,7 +3166,7 @@
             copyEl.innerHTML = '<strong>示例演示模式</strong> · 尚未检测到同目录 <code class="mono">board-data.js</code>，执行晨检命令后双击刷新即可切回本地实况：';
             cmdBox.style.display = "inline-flex";
           } else {
-            copyEl.innerHTML = '<strong>正在预览演示样本</strong> · 同目录已检测到本地实时数据，可随时点击右上角「实时数据」切回。';
+            copyEl.innerHTML = '<strong>正在预览演示样本</strong> · 同目录已检测到本地实时数据，可随时点击右上角「实时数据」或按 <code class="mono">M</code> 切回。';
             cmdBox.style.display = "none";
           }
         } else {
@@ -2541,76 +3284,26 @@
           data.handoff.hasPrevBackup ? "handoff.md.prev 热备就绪" : "首次晨检待建热备";
       }
 
-      function renderModuleB(data) {
-        const board = data.board;
-        const counts = board.statusCounts || {};
-        const totalCards = STATUS_META.reduce(function (sum, s) { return sum + num(counts[s.key], 0); }, 0) || board.cards.length;
-        document.getElementById("boardTotalLabel").textContent = "共 " + totalCards + " 张卡片";
-        document.getElementById("staleDaysLabel").textContent = "超期阈值：" + board.staleDays + " 天";
+      function renderBoardCards(board) {
+        const query = state.searchQuery.trim();
+        const queryLower = query.toLowerCase();
 
-        const barEl = document.getElementById("statusStackedBar");
-        if (totalCards === 0) {
-          barEl.innerHTML = '<div class="stacked-seg" style="width:100%;background:var(--border);"></div>';
-        } else {
-          barEl.innerHTML = STATUS_META.map(function (s) {
-            const c = num(counts[s.key], 0);
-            if (c <= 0) return "";
-            const pct = (c / totalCards) * 100;
-            return '<div class="stacked-seg" style="width:' + pct.toFixed(2) + '%;background:' + s.colorVar + ';" title="' + esc(s.label + '：' + c) + '"></div>';
-          }).join("");
+        const searchBox = document.getElementById("boardSearchBox");
+        const searchInput = document.getElementById("boardSearchInput");
+        if (searchInput && searchInput.value !== state.searchQuery) {
+          searchInput.value = state.searchQuery;
+        }
+        if (searchBox) {
+          searchBox.classList.toggle("has-query", Boolean(state.searchQuery));
         }
 
-        const statusRow = document.getElementById("statusFilterRow");
-        statusRow.innerHTML = STATUS_META.map(function (s) {
-          const c = num(counts[s.key], 0);
-          const active = state.filterStatus === s.key ? " active" : "";
-          return '<button type="button" class="filter-pill' + active + '" data-status="' + s.key + '" title="' + esc(s.desc) + '">' +
-            '<span class="tiny-dot" style="background:' + s.colorVar + '"></span>' +
-            '<span class="mono">' + s.label + '</span>' +
-            '<span class="pill-num">' + c + '</span>' +
-          '</button>';
-        }).join("");
-
-        const tagRow = document.getElementById("tagFilterRow");
-        tagRow.innerHTML = MUTEX_TAGS.map(function (tag) {
-          const c = num(board.tagCounts[tag], 0);
-          const active = state.filterTag === tag ? " active" : "";
-          return '<button type="button" class="filter-pill tag-pill' + active + '" data-tag="' + esc(tag) + '">' +
-            '<span>' + esc(tag) + '</span>' +
-            '<span class="pill-num">' + c + '</span>' +
-          '</button>';
-        }).join("");
-
-        const softEl = document.getElementById("softGateContainer");
-        if (board.snapshotStatus === "unknown") {
-          softEl.innerHTML =
-            '<div class="unknown-banner">' +
-              '<span>未读取到有效 <code class="mono">board-snapshot.json</code>，软门禁对账记为 <strong class="mono">unknown</strong>（证据四态：未验证）。</span>' +
-              '<span class="badge b-neutral">晨检只读兜底</span>' +
-            '</div>';
-        } else {
-          const keys = ["done_without_receipt", "tag_conflict", "stale_running"];
-          softEl.innerHTML = '<div class="triage-grid">' + keys.map(function (k) {
-            const meta = ANOMALY_META[k];
-            const ids = board.findings[k] || [];
-            const has = ids.length > 0;
-            const toneClass = !has ? "" : (meta.severity === "warn" ? " has-warn" : " has-issue");
-            const activeClass = state.filterAnomaly === k ? " active" : "";
-            const badgeClass = !has ? "ok" : meta.severity;
-            const chipsHtml = has
-              ? '<div class="id-chips">' + ids.map(function (id) {
-                  return '<span class="id-chip" role="button" tabindex="0" data-card-id="' + esc(id) + '" title="点击筛选该卡片">' + esc(id) + '</span>';
-                }).join("") + '</div>'
-              : '<span class="empty-hint">0 项异常 · 体检通过</span>';
-            return '<div class="triage-box' + toneClass + activeClass + '" data-anomaly="' + k + '" role="button" tabindex="0">' +
-              '<div class="triage-head">' +
-                '<span class="triage-name">' + esc(meta.title) + '</span>' +
-                '<span class="triage-count num ' + badgeClass + '">' + ids.length + '</span>' +
-              '</div>' +
-              '<div class="triage-code">' + k + '</div>' +
-              chipsHtml +
-            '</div>';
-          }).join("") + '</div>';
+        const btnSortAnom = document.getElementById("btnSortAnomaly");
+        const btnSortUpd = document.getElementById("btnSortUpdated");
+        if (btnSortAnom && btnSortUpd) {
+          btnSortAnom.classList.toggle("active", state.sortBy === "anomaly");
+          btnSortUpd.classList.toggle("active", state.sortBy === "updated");
+          btnSortAnom.setAttribute("aria-pressed", state.sortBy === "anomaly" ? "true" : "false");
+          btnSortUpd.setAttribute("aria-pressed", state.sortBy === "updated" ? "true" : "false");
         }
 
         let list = board.cards.slice();
@@ -2636,13 +3329,27 @@
           list = list.filter(function (c) { return c.id === state.filterCardId; });
           filterParts.push("卡片:" + state.filterCardId);
         }
+        if (queryLower) {
+          list = list.filter(function (c) {
+            return c.id.toLowerCase().includes(queryLower) || c.title.toLowerCase().includes(queryLower);
+          });
+          filterParts.push('搜"' + (query.length > 14 ? query.slice(0, 14) + "…" : query) + '"');
+        }
 
         list.sort(function (a, b) {
+          if (state.sortBy === "updated") {
+            const cmp = String(b.updatedAt).localeCompare(String(a.updatedAt));
+            if (cmp !== 0) return cmp;
+            if (b.anomalies.length !== a.anomalies.length) return b.anomalies.length - a.anomalies.length;
+            return a.id.localeCompare(b.id);
+          }
           if (b.anomalies.length !== a.anomalies.length) return b.anomalies.length - a.anomalies.length;
           return String(b.updatedAt).localeCompare(String(a.updatedAt));
         });
 
-        const hasLocalFilter = Boolean(state.filterStatus || state.filterTag || state.filterAnomaly || state.filterCardId);
+        const hasLocalFilter = Boolean(
+          state.filterStatus || state.filterTag || state.filterAnomaly || state.filterCardId || query
+        );
         document.getElementById("activeFilterLabel").textContent =
           (filterParts.length ? filterParts.join(" · ") + " · " : "") + "显示 " + list.length + " 张";
         document.getElementById("btnResetBoardFilter").style.display = (hasLocalFilter || state.onlyAnomalies) ? "inline-block" : "none";
@@ -2671,8 +3378,8 @@
             return '<div class="task-item' + (isAnom ? ' is-anomalous' : '') + '">' +
               '<div class="task-item-top">' +
                 '<div class="task-id-title">' +
-                  '<span class="task-id">' + esc(c.id) + '</span>' +
-                  '<span class="task-title" title="' + esc(c.title) + '">' + esc(c.title) + '</span>' +
+                  '<span class="task-id">' + highlightMatch(c.id, query) + '</span>' +
+                  '<span class="task-title" title="' + esc(c.title) + '">' + highlightMatch(c.title, query) + '</span>' +
                 '</div>' +
                 '<div class="task-badges">' +
                   '<span class="badge ' + statusCls + ' mono">' + esc(c.status) + '</span>' +
@@ -2687,6 +3394,81 @@
             '</div>';
           }).join("");
         }
+      }
+
+      function renderModuleB(data) {
+        const board = data.board;
+        const counts = board.statusCounts || {};
+        const totalCards = STATUS_META.reduce(function (sum, s) { return sum + num(counts[s.key], 0); }, 0) || board.cards.length;
+        document.getElementById("boardTotalLabel").textContent = "共 " + totalCards + " 张卡片";
+        document.getElementById("staleDaysLabel").textContent = "超期阈值：" + board.staleDays + " 天";
+
+        const barEl = document.getElementById("statusStackedBar");
+        if (totalCards === 0) {
+          barEl.innerHTML = '<div class="stacked-seg" style="width:100%;background:var(--border);"></div>';
+        } else {
+          barEl.innerHTML = STATUS_META.map(function (s) {
+            const c = num(counts[s.key], 0);
+            if (c <= 0) return "";
+            const pct = (c / totalCards) * 100;
+            return '<div class="stacked-seg" style="width:' + pct.toFixed(2) + '%;background:' + s.colorVar + ';" title="' + esc(s.label + '：' + c) + '"></div>';
+          }).join("");
+        }
+
+        const statusRow = document.getElementById("statusFilterRow");
+        statusRow.innerHTML = STATUS_META.map(function (s) {
+          const c = num(counts[s.key], 0);
+          const isActive = state.filterStatus === s.key;
+          return '<button type="button" class="filter-pill' + (isActive ? ' active' : '') + '" data-status="' + s.key + '" aria-pressed="' + (isActive ? 'true' : 'false') + '" title="' + esc(s.desc) + '">' +
+            '<span class="tiny-dot" style="background:' + s.colorVar + '"></span>' +
+            '<span class="mono">' + s.label + '</span>' +
+            '<span class="pill-num">' + c + '</span>' +
+          '</button>';
+        }).join("");
+
+        const tagRow = document.getElementById("tagFilterRow");
+        tagRow.innerHTML = MUTEX_TAGS.map(function (tag) {
+          const c = num(board.tagCounts[tag], 0);
+          const isActive = state.filterTag === tag;
+          return '<button type="button" class="filter-pill tag-pill' + (isActive ? ' active' : '') + '" data-tag="' + esc(tag) + '" aria-pressed="' + (isActive ? 'true' : 'false') + '">' +
+            '<span>' + esc(tag) + '</span>' +
+            '<span class="pill-num">' + c + '</span>' +
+          '</button>';
+        }).join("");
+
+        const softEl = document.getElementById("softGateContainer");
+        if (board.snapshotStatus === "unknown") {
+          softEl.innerHTML =
+            '<div class="unknown-banner">' +
+              '<span>未读取到有效 <code class="mono">board-snapshot.json</code>，软门禁对账记为 <strong class="mono">unknown</strong>（证据四态：未验证）。</span>' +
+              '<span class="badge b-neutral">晨检只读兜底</span>' +
+            '</div>';
+        } else {
+          const keys = ["done_without_receipt", "tag_conflict", "stale_running"];
+          softEl.innerHTML = '<div class="triage-grid">' + keys.map(function (k) {
+            const meta = ANOMALY_META[k];
+            const ids = board.findings[k] || [];
+            const has = ids.length > 0;
+            const toneClass = !has ? "" : (meta.severity === "warn" ? " has-warn" : " has-issue");
+            const activeClass = state.filterAnomaly === k ? " active" : "";
+            const badgeClass = !has ? "ok" : meta.severity;
+            const chipsHtml = has
+              ? '<div class="id-chips">' + ids.map(function (id) {
+                  return '<span class="id-chip" role="button" tabindex="0" data-card-id="' + esc(id) + '" title="点击筛选该卡片">' + esc(id) + '</span>';
+                }).join("") + '</div>'
+              : '<span class="empty-hint">0 项异常 · 体检通过</span>';
+            return '<div class="triage-box' + toneClass + activeClass + '" data-anomaly="' + k + '" role="button" tabindex="0" aria-pressed="' + (state.filterAnomaly === k ? 'true' : 'false') + '">' +
+              '<div class="triage-head">' +
+                '<span class="triage-name">' + esc(meta.title) + '</span>' +
+                '<span class="triage-count num ' + badgeClass + '">' + ids.length + '</span>' +
+              '</div>' +
+              '<div class="triage-code">' + k + '</div>' +
+              chipsHtml +
+            '</div>';
+          }).join("") + '</div>';
+        }
+
+        renderBoardCards(board);
       }
 
       function renderModuleC(data) {
@@ -2927,19 +3709,63 @@
         const bkMaxBytes = Math.max(1, bk.maxMB * 1048576);
         const bkPct = Math.min(100, (bk.usedBytes / bkMaxBytes) * 100);
         const bkColor = bkPct >= 90 ? "var(--danger)" : bkPct >= 75 ? "var(--warn)" : "var(--accent)";
+        const snaps = bk.recentSnapshots || [];
+
+        const snapshotsHtml = snaps.length
+          ? '<div class="snapshot-list">' + snaps.map(function (s) {
+              const restoreCmd = CMD_RESTORE_PREFIX + s.id;
+              return '<div class="snapshot-row">' +
+                '<div class="snapshot-main">' +
+                  '<div class="snapshot-file-line">' +
+                    '<span class="snapshot-file" title="' + esc(s.fileName) + '">' + esc(s.fileName) + '</span>' +
+                  '</div>' +
+                  '<div class="snapshot-meta">' +
+                    '<span class="snapshot-id" title="快照短 ID：' + esc(s.id) + '">' + esc(s.id) + '</span>' +
+                    '<span class="mono">' + esc(formatBytes(s.sizeBytes)) + '</span>' +
+                    '<span class="mono" title="' + esc(formatTime(s.savedAt)) + '">' + esc(formatCompactTime(s.savedAt)) + '</span>' +
+                  '</div>' +
+                '</div>' +
+                '<button type="button" class="btn-mini-copy" data-copy-cmd="' + esc(restoreCmd) + '" data-copy-toast="已复制恢复命令 · ' + esc(s.id) + '" title="' + esc(restoreCmd) + '">复制恢复命令</button>' +
+              '</div>';
+            }).join("") + '</div>'
+          : '<div class="snapshot-empty">' +
+              '<span>暂无近期快照摘要，可在终端列出全部本地备份：</span>' +
+              '<button type="button" class="btn-mini-copy" data-copy-cmd="' + esc(CMD_BACKUPS) + '" data-copy-toast="已复制备份列表命令" title="' + esc(CMD_BACKUPS) + '">复制列表命令</button>' +
+            '</div>';
+
         document.getElementById("backupBox").innerHTML =
-          '<div class="def-box-head"><span>影子备份库</span><span class="mono" style="font-size:11px;color:var(--ink-muted)">backups/</span></div>' +
-          '<div class="def-big num">' + esc(formatBytes(bk.usedBytes)) + ' <small>/ ' + bk.maxMB + ' MiB</small></div>' +
+          '<div class="backup-top-row">' +
+            '<span class="backup-title-wrap"><span>影子备份与救火指引</span><span class="mono" style="font-size:11px;font-weight:400;color:var(--ink-muted)">backups/</span></span>' +
+            '<button type="button" class="btn-mini-copy btn-doctor" data-copy-cmd="' + esc(CMD_DOCTOR) + '" data-copy-toast="已复制健康自检命令" title="' + esc(CMD_DOCTOR) + '">' +
+              '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+                '<path d="M22 12h-4l-3 9L9 3l-3 9H2"></path>' +
+              '</svg>' +
+              '<span class="copy-label">复制体检命令</span>' +
+            '</button>' +
+          '</div>' +
+          '<div class="backup-metrics-line">' +
+            '<div class="def-big num">' + esc(formatBytes(bk.usedBytes)) + ' <small>/ ' + bk.maxMB + ' MiB</small></div>' +
+            '<div class="def-sub">保留 ' + bk.ttlDays + ' 天 · ' + bk.dedupMin + ' 分钟去重 · SHA-256</div>' +
+          '</div>' +
           '<div class="meter-track"><div class="meter-fill" style="width:' + bkPct.toFixed(1) + '%;background:' + bkColor + ';"></div></div>' +
-          '<div class="def-sub">保留 ' + bk.ttlDays + ' 天 · ' + bk.dedupMin + ' 分钟去重 · SHA-256 校验</div>';
+          '<div class="snapshot-section">' +
+            '<div class="snapshot-head">' +
+              '<span>最近快照速览（' + snaps.length + ' / 5）</span>' +
+              '<small>仅显文件名与短 ID · 绝不含路径</small>' +
+            '</div>' +
+            snapshotsHtml +
+          '</div>';
 
         const tb = def.tombstone;
         document.getElementById("tombstoneBox").innerHTML =
-          '<div class="def-box-head"><span>墓碑防复活账本</span>' +
+          '<div class="def-box-head">' +
+            '<span>墓碑防复活账本</span>' +
             '<span class="badge ' + (tb.hindsightEnabled ? 'b-info' : 'b-neutral') + '">' + (tb.hindsightEnabled ? 'Hindsight 启用' : 'Hindsight 未启用') + '</span>' +
           '</div>' +
-          '<div class="def-big num">' + tb.count + ' <small>条双指纹</small></div>' +
-          '<div class="def-sub"><code class="mono">tombstone-ledger.json</code> 仅存原始+NFC 规范化 SHA-256 指纹，绝不存文档原文</div>';
+          '<div class="tombstone-row">' +
+            '<div class="def-big num">' + tb.count + ' <small>条双指纹</small></div>' +
+            '<div class="def-sub"><code class="mono">tombstone-ledger.json</code> 仅存原始+NFC 规范化 SHA-256 指纹</div>' +
+          '</div>';
 
         const mem = def.memory;
         const habPct = Math.min(100, (mem.habitsCount / Math.max(1, mem.habitsMax)) * 100);
@@ -2976,13 +3802,36 @@
         renderModuleD(data);
       }
 
-      /* ===== 6. 交互事件绑定 ===== */
+      /* ===== 6. 交互事件与快捷键绑定 ===== */
+      function isEditableTarget(el) {
+        if (!el) return false;
+        const tag = el.tagName;
+        return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(el.isContentEditable);
+      }
+
+      function hasAnyFilterActive() {
+        return Boolean(
+          state.onlyAnomalies ||
+          state.filterStatus ||
+          state.filterTag ||
+          state.filterAnomaly ||
+          state.filterCardId ||
+          state.searchQuery.trim()
+        );
+      }
+
+      function cycleTheme(silent) {
+        const order = ["system", "light", "dark"];
+        const labels = { system: "跟随系统", light: "宣纸浅色", dark: "徽墨深色" };
+        state.theme = order[(order.indexOf(state.theme) + 1) % order.length];
+        saveTheme(state.theme);
+        applyTheme();
+        if (!silent) showToast("外观已切换：" + labels[state.theme]);
+      }
+
       function bindEvents() {
         document.getElementById("btnThemeToggle").addEventListener("click", function () {
-          const order = ["system", "light", "dark"];
-          state.theme = order[(order.indexOf(state.theme) + 1) % order.length];
-          saveTheme(state.theme);
-          applyTheme();
+          cycleTheme(true);
         });
 
         document.getElementById("btnModeLive").addEventListener("click", function () {
@@ -3007,6 +3856,34 @@
           state.onlyAnomalies = false;
           resetBoardFilters();
           renderAll();
+        });
+
+        const searchInput = document.getElementById("boardSearchInput");
+        searchInput.addEventListener("input", function () {
+          state.searchQuery = this.value;
+          if (state.searchQuery.trim()) {
+            state.filterCardId = null;
+          }
+          renderBoardCards(normalizeData(getActiveData()).board);
+        });
+
+        document.getElementById("btnClearSearch").addEventListener("click", function () {
+          state.searchQuery = "";
+          searchInput.value = "";
+          searchInput.focus();
+          renderBoardCards(normalizeData(getActiveData()).board);
+        });
+
+        document.getElementById("btnSortAnomaly").addEventListener("click", function () {
+          if (state.sortBy === "anomaly") return;
+          state.sortBy = "anomaly";
+          renderBoardCards(normalizeData(getActiveData()).board);
+        });
+
+        document.getElementById("btnSortUpdated").addEventListener("click", function () {
+          if (state.sortBy === "updated") return;
+          state.sortBy = "updated";
+          renderBoardCards(normalizeData(getActiveData()).board);
         });
 
         document.getElementById("statusFilterRow").addEventListener("click", function (e) {
@@ -3054,26 +3931,101 @@
           target.click();
         });
 
+        document.getElementById("backupBox").addEventListener("click", function (e) {
+          const btn = e.target.closest("[data-copy-cmd]");
+          if (!btn) return;
+          const cmd = btn.getAttribute("data-copy-cmd");
+          const msg = btn.getAttribute("data-copy-toast") || "命令已复制";
+          if (cmd) copyWithFeedback(cmd, btn, msg);
+        });
+
         document.getElementById("btnCopyCmd").addEventListener("click", function () {
           const cmd = document.getElementById("refreshCmdText").textContent;
-          const btn = this;
-          const markCopied = function () {
-            btn.textContent = "已复制";
-            btn.classList.add("copied");
-            window.setTimeout(function () {
-              btn.textContent = "复制命令";
-              btn.classList.remove("copied");
-            }, 1800);
-          };
-          if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-            navigator.clipboard.writeText(cmd).then(markCopied).catch(function () {
-              fallbackCopy(cmd);
-              markCopied();
-            });
-          } else {
-            fallbackCopy(cmd);
-            markCopied();
+          copyWithFeedback(cmd, this, "已复制晨检刷新命令");
+        });
+
+        /* 全局键盘快捷键 */
+        document.addEventListener("keydown", function (e) {
+          if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+
+          if (e.key === "Escape") {
+            const hadFilter = hasAnyFilterActive();
+            const activeEl = document.activeElement;
+            if (hadFilter) {
+              state.onlyAnomalies = false;
+              resetBoardFilters();
+              renderAll();
+              showToast("已清空全部筛选");
+            }
+            if (activeEl && activeEl !== document.body && typeof activeEl.blur === "function") {
+              activeEl.blur();
+            }
+            return;
           }
+
+          if (isEditableTarget(document.activeElement)) return;
+
+          if (e.key === "/") {
+            e.preventDefault();
+            searchInput.focus();
+            searchInput.select();
+            if (typeof searchInput.scrollIntoView === "function") {
+              searchInput.scrollIntoView({ block: "nearest", behavior: "smooth" });
+            }
+            return;
+          }
+
+          const lower = e.key.toLowerCase();
+          if (lower === "e") {
+            e.preventDefault();
+            state.onlyAnomalies = !state.onlyAnomalies;
+            renderAll();
+            showToast(state.onlyAnomalies ? "已开启：仅看异常项" : "已恢复：全部视图");
+          } else if (lower === "d") {
+            e.preventDefault();
+            cycleTheme(false);
+          } else if (lower === "m") {
+            e.preventDefault();
+            if (!hasLiveData) {
+              showToast("未检测到 board-data.js，维持演示样本");
+              return;
+            }
+            state.mode = state.mode === "live" ? "demo" : "live";
+            resetBoardFilters();
+            renderAll();
+            showToast(state.mode === "live" ? "已切至：本地实时数据" : "已切至：演示样本");
+          }
+        });
+
+        /* 打印前自动展开全部异常卡片，打印后无损恢复原筛选态 */
+        window.addEventListener("beforeprint", function () {
+          if (printSnapshotState) return;
+          printSnapshotState = {
+            onlyAnomalies: state.onlyAnomalies,
+            filterStatus: state.filterStatus,
+            filterTag: state.filterTag,
+            filterAnomaly: state.filterAnomaly,
+            filterCardId: state.filterCardId,
+            searchQuery: state.searchQuery,
+            sortBy: state.sortBy
+          };
+          state.onlyAnomalies = false;
+          resetBoardFilters();
+          state.sortBy = "anomaly";
+          renderAll();
+        });
+
+        window.addEventListener("afterprint", function () {
+          if (!printSnapshotState) return;
+          state.onlyAnomalies = printSnapshotState.onlyAnomalies;
+          state.filterStatus = printSnapshotState.filterStatus;
+          state.filterTag = printSnapshotState.filterTag;
+          state.filterAnomaly = printSnapshotState.filterAnomaly;
+          state.filterCardId = printSnapshotState.filterCardId;
+          state.searchQuery = printSnapshotState.searchQuery;
+          state.sortBy = printSnapshotState.sortBy;
+          printSnapshotState = null;
+          renderAll();
         });
       }
 
@@ -3082,6 +4034,9 @@
         state.filterTag = null;
         state.filterAnomaly = null;
         state.filterCardId = null;
+        state.searchQuery = "";
+        const searchInput = document.getElementById("boardSearchInput");
+        if (searchInput) searchInput.value = "";
       }
 
       function fallbackCopy(text) {

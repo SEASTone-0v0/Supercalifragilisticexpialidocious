@@ -73,7 +73,8 @@ def main():
     root = Path(os.fsdecode(git("rev-parse", "--show-toplevel")).strip())
     os.chdir(root)
     external = os.environ.get("DSH_RELEASE_DENYLIST")
-    source = Path(external or Path.home()/".dsh-chief"/"denylist.txt").resolve()
+    home = Path(os.environ.get("DSH_CHIEF_HOME", Path.home()/".dsh-chief"))
+    source = Path(external or home/"denylist.txt").resolve()
     if source.is_relative_to(root.resolve()):
         raise ValueError
     terms = []

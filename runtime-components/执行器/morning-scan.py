@@ -2,10 +2,10 @@
 import argparse
 from datetime import datetime, timedelta, timezone
 import json
-import stat
 from pathlib import Path
 from accounting import atomic, budget_summary, local_day, locked, rows, settings
-from board_data import TAGS, dashboard
+from board_data import TAGS, dashboard, normalize_status
+from shadow_backups import inventory
 
 
 def timestamp(value):
@@ -16,7 +16,8 @@ def timestamp(value):
         return None
 
 
-def board_summary(file, now, stale_days):
+def board_summary(file, now, stale_days, labels=TAGS):
+    accepted = "已验收" if "已验收" in labels else labels[-1]
     try:
         exported = json.loads(file.read_bytes())
         cards = exported.get("tasks",exported.get("cards")) if isinstance(exported,dict) else exported
@@ -32,23 +33,23 @@ def board_summary(file, now, stale_days):
         tags = card.get("tags") or []
         if not isinstance(tags,list) or not all(isinstance(t,str) for t in tags):
             continue
-        selected = [tag for tag in TAGS if tag in tags]
-        status = card.get("status",card.get("column"))
+        selected = [tag for tag in labels if tag in tags]
+        status = normalize_status(card.get("status") or card.get("column"))
         ident = card.get("id")
         child = card.get("parentId") or card.get("parent_id") or card.get("parentTaskId") or card.get("parent_task_id") or card.get("kind")=="subtask"
         receipt = card.get("acceptanceReceipt") or card.get("acceptance_receipt") or card.get("receipt") or card.get("acceptanceSummary") or card.get("acceptance_summary")
         has_receipt = isinstance(receipt,str) and bool(receipt.strip())
         anomalies = []
-        if status=="done" and not child and ("已验收" not in selected or not has_receipt):
+        if status=="done" and not child and (accepted not in selected or not has_receipt):
             anomalies.append("done_without_receipt")
-        if len(selected)>1 or (not child and status=="done" and any(tag != "已验收" for tag in selected)):
+        if len(selected)>1 or (not child and status=="done" and any(tag != accepted for tag in selected)):
             anomalies.append("tag_conflict")
         updated = timestamp(card.get("updatedAt") or card.get("updated_at"))
         if status=="running" and updated and updated < now-timedelta(days=stale_days):
             anomalies.append("stale_running")
         for anomaly in anomalies:
             findings[anomaly].append(ident)
-        metadata.append(dict(id=ident, title=card.get("title"), status=status, tags=selected,
+        metadata.append(dict(id=ident, title=card.get("title") or card.get("subject"), status=status, tags=selected,
                              kind="subtask" if child else "parent", hasReceipt=has_receipt,
                              updatedAt=updated.isoformat() if updated else "", anomalies=anomalies))
     return findings, metadata
@@ -65,25 +66,19 @@ def reconcile(home,cfg,now=None,snapshot=None,board_js=None):
             return at and start <= at <= now
 
         today = local_day(now,zone)
-        recent, trend = [], []
+        recent, trend, holds = [], [], {}
         for offset in range(6, -1, -1):
             day = today - timedelta(days=offset)
             events = list(rows(home, day))
-            trend.append(dict(day=day.isoformat(), **budget_summary(events)))
+            trend.append(dict(day=day.isoformat(), **budget_summary(events, holds)))
             recent.extend(row for row in events if recent_row(row))
         runs=[{k:row.get(k) for k in ("run_id","exit_code","timed_out","ok")}
               for row in recent if row.get("kind")=="external-settle"]
         board=cfg["board"]
         findings, cards = board_summary(snapshot or home/board.get("snapshotPath","board-snapshot.json"),
-                                        now, board.get("staleDays",3))
-        backup_bytes=0
-        for file in (home/"backups").rglob("*"):
-            try:
-                info=file.stat()
-            except FileNotFoundError:
-                continue
-            if stat.S_ISREG(info.st_mode):
-                backup_bytes+=info.st_size
+                                        now, board.get("staleDays",3), board.get("acceptanceTags") or TAGS)
+        snapshots = inventory(home)
+        backup_bytes = sum(snap.size for snap in snapshots)
         report=dict(board=findings, runs=runs, guard_denials=sum(r.get("kind")=="guard-deny" for r in recent),
                     circuit_opens=sum(r.get("reason")=="circuit-open" for r in recent),
                     unpriced=budget_summary(recent)["unpriced"], backup_bytes=backup_bytes)
@@ -103,7 +98,7 @@ def reconcile(home,cfg,now=None,snapshot=None,board_js=None):
         prev = home/"handoff.md.prev"
         updated_at = now.timestamp() if new!=old else file.stat().st_mtime
         data = dashboard(home, cfg, now, (left+right).decode("utf-8-sig", "replace"), new,
-                         updated_at, new!=old or prev.exists(), cards, recent, recent_row, report, trend)
+                         updated_at, new!=old or prev.exists(), cards, recent, recent_row, report, trend, snapshots)
         script = "window.DSH_BOARD_DATA = " + json.dumps(data, ensure_ascii=True, allow_nan=False) + ";\n"
         if new!=old:
             atomic(prev,old)

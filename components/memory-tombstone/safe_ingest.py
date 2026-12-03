@@ -75,6 +75,8 @@ def raw_retain(bank, document_id, content, timestamp=None, tags=None):
 def safe_ingest(bank, document_id, content, timestamp=None, tags=None, source_path=None):
     try:
         cfg = json.loads((home()/"config.json").read_bytes())
+        if cfg.get("hindsight", {}).get("enabled") is False:
+            return False, {"reason": "hindsight-disabled"}
         guard = cfg["guard"]
         texts = [content, document_id, bank, *(tags or [])]
         if source_path is not None:

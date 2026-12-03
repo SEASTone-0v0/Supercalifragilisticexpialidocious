@@ -52,3 +52,15 @@ test("host errors without a start flag try the next candidate",async()=>{
     assert.deepEqual(models,["fast","backup"]);
   }
 });
+
+test("completed attempt signals no longer time out",async()=>{
+  const signals=[];
+  const config={...routing,startTimeoutSec:0.02};
+  await dispatch(config,null,"fast",{prompt:"test"},undefined,(args,signal)=>{
+    signals.push(signal);
+    if(signals.length===1) throw new Error("HTTP 503");
+    return "ok";
+  },()=>{});
+  await new Promise(resolve=>setTimeout(resolve,45));
+  assert.deepEqual(signals.map(signal=>signal.aborted),[false,false]);
+});

@@ -20,8 +20,12 @@ function fixture(t) {
   cfg.guard.sensitiveTerms=["test-private"];
   fs.writeFileSync(path.join(home,"config.json"),JSON.stringify(cfg));
   const hooks={};
-  apply({fs:{processPath:target=>target.local},on:(key,fn)=>hooks[key]=fn},{chiefHome:home});
-  const exec=(name,args,cwd=work,id="one")=>({token:{},agent:{session:{id,header:{cwd}}},name,arguments:args});
+  const on=(key,fn)=>hooks[key]=fn;
+  apply({on,inject(keys,register){
+    assert.deepEqual(keys,["fs"]);
+    register({on,fs:{processPath:target=>target.local}});
+  }},{chiefHome:home});
+  const exec=(name,args,cwd=work,id="one")=>({token:Symbol(),agent:{session:{id,header:{cwd}}},name,arguments:args});
   const pre=e=>hooks["tools/pre-execute"](e,()=>({kind:"allow"}));
   const post=(e,r)=>hooks["tools/post-execute"](e,r,()=>({kind:"accept"}));
   return {cfg,home,work,other,exec,pre,post,hooks};
@@ -66,7 +70,7 @@ test("Win32 trailing dots and spaces share the guard and backup target", {skip:p
   assert.equal((await write(alias,work)).kind,"allow");
   const backups=path.join(home,"backups");
   const day=path.join(backups,fs.readdirSync(backups)[0]);
-  const copy=fs.readdirSync(day).find(name=>!name.endsWith(".sha256"));
+  const copy=fs.readdirSync(day).find(name=>! /\.(sha256|path)$/.test(name));
   assert.equal(fs.readFileSync(path.join(day,copy),"utf8"),"before");
 });
 test("backup retention, dedup, collision and verified restore",t=>{
@@ -155,7 +159,7 @@ test("patch guards every target, including move destinations, and saves original
   assert.equal((await patch(["*** Add File: add","+x","*** Update File: from","*** Move to: to",
     "@@","-old","+new","*** Delete File: remove"])).kind,"allow");
   const root=path.join(home,"backups"), day=path.join(root,fs.readdirSync(root)[0]);
-  assert.deepEqual(fs.readdirSync(day).filter(p=>!p.endsWith(".sha256")).map(p=>fs.readFileSync(path.join(day,p),"utf8")).sort(),paths.sort());
+  assert.deepEqual(fs.readdirSync(day).filter(p=>! /\.(sha256|path)$/.test(p)).map(p=>fs.readFileSync(path.join(day,p),"utf8")).sort(),paths.sort());
 });
 
 test("write intent hooks preserve host guard and save preimages",async t=>{
@@ -169,7 +173,7 @@ test("write intent hooks preserve host guard and save preimages",async t=>{
     await assert.rejects(hook({local:path.join(other,kind)},actor,()=>guard),/cross-workspace/);
   }
   const root=path.join(home,"backups"), day=path.join(root,fs.readdirSync(root)[0]);
-  assert.equal(fs.readdirSync(day).filter(p=>!p.endsWith(".sha256")).length,3);
+  assert.equal(fs.readdirSync(day).filter(p=>! /\.(sha256|path)$/.test(p)).length,3);
 });
 
 test("shell and terminal extract only file redirections and write operands",async t=>{
@@ -219,4 +223,96 @@ test("journal errors leave stream completion and upstream exceptions intact",asy
   await assert.rejects(async()=>{
     for await(const chunk of accountStream({},async function*(){throw new Error("upstream");},{},fail)) assert.fail();
   },/upstream/);
+});
+
+test("one preimage per execution token and canonical target even with zero dedup", async t=>{
+  const {home,work,cfg,exec,pre,post,hooks}=fixture(t);
+  cfg.guard.backup.dedupMin=0;
+  fs.writeFileSync(path.join(home,"config.json"),JSON.stringify(cfg));
+  const file=path.join(work,"item.txt");
+  fs.writeFileSync(file,"before");
+  for(let i=1;i<=2;i++){
+    const e=exec("write",{filePath:file});
+    assert.equal((await pre(e)).kind,"allow");
+    await hooks["fs/write-intent"]({local:file},{...e},()=>({}));
+    post(e,{});
+    const dir=path.join(home,"backups",fs.readdirSync(path.join(home,"backups"))[0]);
+    assert.equal(fs.readdirSync(dir).filter(n=>n.endsWith(".sha256")).length,i);
+    for(const n of fs.readdirSync(dir).filter(n=>n.endsWith(".sha256")))
+      assert.equal(fs.readFileSync(path.join(dir,n.slice(0,-7)+".path"),"utf8"),canonical(file));
+  }
+});
+
+test("each write enforces payload quota and removes both sidecars", t=>{
+  const {home,work,cfg}=fixture(t), save=backupWriter(home);
+  const opts={...cfg.guard.backup,maxMB:1};
+  const a=path.join(work,"a"), b=path.join(work,"b");
+  for(const file of [a,b]) fs.writeFileSync(file,Buffer.alloc(1048576));
+  const first=save(a,opts,"UTC");
+  fs.utimesSync(first,1,1);
+  const second=save(b,opts,"UTC");
+  for(const suffix of ["",".sha256",".path"]) {
+    assert.equal(fs.existsSync(first+suffix),false);
+    assert.ok(fs.existsSync(second+suffix));
+  }
+  assert.ok(fs.existsSync(save(a,opts,"UTC")));
+});
+
+test("native completion uses configured snapshot and acceptance labels", async t=>{
+  const {home,cfg,exec,pre}=fixture(t);
+  cfg.board={snapshotPath:"team.json",acceptanceTags:["review","rework","decision","accepted"]};
+  fs.writeFileSync(path.join(home,"config.json"),JSON.stringify(cfg));
+  const cards=[{id:"ok",tags:["accepted"],receipt:"verified"},{id:"blocked",tags:["accepted","decision"],receipt:"ok"},
+    {id:"child",parentId:"ok"},{id:"empty"}];
+  fs.writeFileSync(path.join(home,"team.json"),JSON.stringify({tasks:cards}));
+  const run=(id,fields)=>pre(exec("team_task_update",{task_id:id,expected_revision:2,...fields}));
+  for(const fields of [{action:"complete"},{status:"completed"}]){
+    for(const id of ["ok","child","unknown"]) assert.equal((await run(id,fields)).kind,"allow");
+    for(const id of ["empty","blocked"]) assert.equal((await run(id,fields)).kind,"deny");
+  }
+  assert.equal((await run("empty",{action:"edit"})).kind,"allow");
+});
+
+test("oversized preimage leaves earlier restorable history intact", t=>{
+  const {home,work,cfg}=fixture(t), save=backupWriter(home);
+  const opts={...cfg.guard.backup,maxMB:1};
+  const file=path.join(work,"item");
+  fs.writeFileSync(file,"old");
+  const prior=save(file,opts,"UTC");
+  fs.writeFileSync(file,Buffer.alloc(1048577));
+  assert.throws(()=>save(file,opts,"UTC"),/quota|retention/);
+  assert.equal(fs.readFileSync(prior,"utf8"),"old");
+});
+
+test("quota eviction never recycles an earlier snapshot name", t=>{
+  const {home,work,cfg}=fixture(t), save=backupWriter(home);
+  const opts={...cfg.guard.backup,maxMB:1,dedupMin:0};
+  const file=path.join(work,"revisions"), names=[];
+  for(let i=0;i<3;i++){
+    fs.writeFileSync(file,Buffer.alloc(1048576,i));
+    names.push(save(file,opts,"UTC"));
+  }
+  assert.equal(new Set(names).size,3);
+});
+
+test("native Hindsight respects the same disabled flag as safe_ingest", async t=>{
+  const {home,cfg,exec,pre}=fixture(t);
+  const call=()=>pre(exec("hindsight_ingest_document",{content:"example"}));
+  assert.equal((await call()).reason,"hindsight-disabled");
+  cfg.hindsight.enabled=true;
+  fs.writeFileSync(path.join(home,"config.json"),JSON.stringify(cfg));
+  assert.equal((await call()).kind,"allow");
+});
+
+test("partial payload writes leave no unusable snapshot", t=>{
+  const {home,work,cfg}=fixture(t), file=path.join(work,"partial");
+  fs.writeFileSync(file,"original");
+  const write=fs.writeFileSync;
+  t.mock.method(fs,"writeFileSync",(dest,...args)=>{
+    write(dest,...args);
+    throw Object.assign(new Error("disk full"),{code:"ENOSPC"});
+  });
+  assert.throws(()=>backupWriter(home)(file,cfg.guard.backup,"UTC"),/disk full/);
+  const root=path.join(home,"backups");
+  assert.deepEqual(fs.readdirSync(path.join(root,fs.readdirSync(root)[0])),[]);
 });

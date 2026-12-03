@@ -254,13 +254,16 @@ class Reconciliation(unittest.TestCase):
     def test_backup_removed_during_scan(self):
         from datetime import datetime, timezone
         from unittest.mock import patch
-        backups=self.home/"backups"
-        backups.mkdir()
+        backups=self.home/"backups"/"20000101"
+        backups.mkdir(parents=True)
         vanished=backups/"gone"
         kept=backups/"kept"
         kept.write_bytes(b"abc")
         # The directory snapshot still identifies the removed entry as a file.
-        with patch.object(Path,"rglob",return_value=iter([vanished,kept])), patch.object(Path,"is_file",return_value=True):
+        real_iter = Path.iterdir
+        def entries(path):
+            return iter([vanished, kept]) if path == backups else real_iter(path)
+        with patch.object(Path, "iterdir", entries):
             self.assertEqual(self.scan(self.home,self.cfg,datetime.now(timezone.utc))["backup_bytes"],3)
 
     def test_runner_success_timeout_and_report(self):
@@ -279,3 +282,68 @@ class Reconciliation(unittest.TestCase):
         self.assertFalse(last["ok"])
         summary=runpy.run_path(str(HERE/"budget-report.py"))["main"]()
         self.assertEqual((summary["calls"],summary["unpriced"]),(2,2))
+
+    def test_native_card_states_identity_budget_and_blocker_limits(self):
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc)
+        self.cfg["identity"].update(assistantName="助理", callUser="私密\r\n称呼")
+        self.cfg["injection"].update(identityBytes=100, indexBytes=120)
+        (self.home/"identity-card.md").write_text("{{assistantName}} {{callUser}}\n"+"超"*45+"\nend",encoding="utf-8")
+        file = self.home/"handoff.md"
+        file.write_text("## 阻塞\n- one\n- two\n- three\n<!--auto:begin--><!--auto:end-->", encoding="utf-8")
+        cards = [{"id":s,"subject":"原生卡","status":s} for s in ("open","pending","in_progress","completed")]
+        (self.home/"board-snapshot.json").write_text(json.dumps(cards))
+        self.scan(self.home,self.cfg,now)
+        data = json.loads((self.home/"board-data.js").read_text().split(" = ",1)[1][:-2])
+        self.assertEqual([c["status"] for c in data["board"]["cards"]],["todo","todo","running","done"])
+        self.assertEqual({c["title"] for c in data["board"]["cards"]},{"原生卡"})
+        self.assertEqual(data["board"]["findings"]["done_without_receipt"],["completed"])
+        self.assertEqual(data["handoff"]["sections"]["blockers"],["one","two"])
+        injection = data["defense"]["injection"]
+        expected = "画像与敏感资料仅本地；外部动作逐次授权。\n助理 私密  称呼\nend"
+        self.assertEqual(injection["identity"]["usedBytes"],len(expected.encode()))
+        self.assertEqual(injection["totalLimitBytes"],sum(self.cfg["injection"].values()))
+        self.assertNotIn("私密",json.dumps(data,ensure_ascii=False))
+
+    def test_preholds_cross_local_midnight_and_skip_incomplete_rows(self):
+        import runpy
+        from datetime import datetime, timezone, timedelta
+        from accounting import local_day
+        now = datetime.now(timezone.utc)
+        today = local_day(now,self.cfg["budget"]["timezone"])
+        logs = self.home/"logs"
+        logs.mkdir()
+        prev = [dict(kind="external-prehold",run_id=key,preholdCNY=n) for key,n in [("open",3),("done",2)]]
+        prev += [dict(kind="external-prehold",run_id="invalid"), dict(kind="external-prehold",preholdCNY=2)]
+        (logs/(str(today-timedelta(days=1))+".jsonl")).write_text("\n".join(map(json.dumps,prev)))
+        (logs/(str(today)+".jsonl")).write_text(json.dumps(dict(kind="external-settle",run_id="done",costCNY=1)))
+        self.scan(self.home,self.cfg,now)
+        budget = json.loads((self.home/"board-data.js").read_text().split(" = ",1)[1][:-2])["budget"]
+        for result in [budget, runpy.run_path(str(HERE/"budget-report.py"))["main"]()]:
+            self.assertEqual((result["outstandingPreholdCNY"],result["costCNY"],result["calls"]),(3,1,1))
+
+    def test_custom_acceptance_in_relative_home(self):
+        from datetime import datetime, timezone
+        self.cfg["board"]["acceptanceTags"] = ["review","rework","decision","accepted"]
+        snapshot = self.home/"board-snapshot.json"
+        snapshot.write_text(json.dumps([dict(id="task",status="completed",tags=["accepted"],receipt="ok")]))
+        from contextlib import chdir
+        with chdir(self.home.parent):
+            report = self.scan(Path(self.home.name), self.cfg, datetime.now(timezone.utc))
+        self.assertEqual(report["board"]["done_without_receipt"], [])
+
+    def test_identity_byte_count_matches_real_plugin(self):
+        import shutil
+        from datetime import datetime, timezone
+        self.cfg["injection"].update(identityBytes=150, handoffBytes=0, habitsBytes=0, indexBytes=0)
+        self.cfg["identity"].update(assistantName="管家",callUser="离线称呼")
+        (self.home/"config.json").write_text(json.dumps(self.cfg))
+        (self.home/"identity-card.md").write_text("{{callUser}}\n\ufeff\n{{assistantName}}\n"+"超"*60,encoding="utf8")
+        script = """import {apply} from './runtime-components/dsh-chief-identity/index.js';
+let text; apply({inject:(_,fn)=>fn({systemPrompt:{context:block=>{text=block.text}}})},{});
+console.log(Buffer.byteLength(text({agent:{session:{header:{}}}})));"""
+        count = subprocess.check_output([shutil.which("node") or "node","--input-type=module","-e",script],
+                                        cwd=ROOT)
+        self.scan(self.home,self.cfg,datetime.now(timezone.utc))
+        data = json.loads((self.home/"board-data.js").read_text().split(" = ",1)[1][:-2])
+        self.assertEqual(data["defense"]["injection"]["identity"]["usedBytes"],int(count))

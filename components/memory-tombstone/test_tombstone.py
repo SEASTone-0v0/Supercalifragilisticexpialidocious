@@ -35,3 +35,11 @@ class Admission(unittest.TestCase):
         self.assertEqual(gate.safe_ingest("b","id","private")[1]["reason"],"sensitive-term-0")
         self.retain.assert_not_called()
         self.assertTrue(gate.safe_ingest("b","id","ok")[0])
+
+    def test_disabled_hindsight_never_sends(self):
+        path = self.home/"config.json"
+        cfg = json.loads(path.read_bytes())
+        cfg["hindsight"] = {"enabled": False}
+        path.write_text(json.dumps(cfg))
+        self.assertFalse(gate.safe_ingest("b", "id", "ok")[0])
+        self.retain.assert_not_called()

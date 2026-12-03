@@ -1,4 +1,6 @@
 import contextlib
+from datetime import timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import errno
 import os
 from pathlib import Path
@@ -7,11 +9,12 @@ from time import monotonic, sleep
 
 
 @contextlib.contextmanager
-def locked(home, timeout=10.0):
+def locked(home, timeout=10.0, *, create=True):
     """An OS-owned byte lock is released even on process termination."""
-    home.mkdir(parents=True, exist_ok=True)
+    if create:
+        home.mkdir(parents=True, exist_ok=True)
     lock_path = home / ".chief.lock"
-    with lock_path.open("a+b") as f:
+    with lock_path.open("a+b" if create else "r+b") as f:
         deadline = monotonic() + timeout
         while True:
             try:
@@ -50,3 +53,28 @@ def atomic(path, data):
         tmp.replace(path)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def local_time(instant, zone):
+    try:
+        return instant.astimezone(ZoneInfo(zone))
+    except ZoneInfoNotFoundError:
+        if os.name != "nt":
+            raise
+    # Standard Windows Python has no bundled tzdb. Windows ICU supplies IANA rules.
+    import ctypes as c
+    icu = c.CDLL("icu.dll")
+    icu.ucal_open.restype = c.c_void_p
+    status = c.c_int(0)
+    calendar = icu.ucal_open(c.c_wchar_p(zone), -1, None, 1, c.byref(status))
+    if not calendar or status.value > 0:
+        raise ValueError("invalid timezone")
+    handle = c.c_void_p(calendar)
+    try:
+        icu.ucal_setMillis(handle, c.c_double(instant.timestamp()*1000), c.byref(status))
+        offset = sum(icu.ucal_get(handle, field, c.byref(status)) for field in (15, 16))
+        if status.value > 0:
+            raise ValueError("calendar conversion failed")
+        return instant.astimezone(timezone(timedelta(milliseconds=offset)))
+    finally:
+        icu.ucal_close(handle)

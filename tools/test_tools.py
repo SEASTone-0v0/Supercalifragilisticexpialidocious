@@ -24,6 +24,7 @@ class Tools(unittest.TestCase):
         result = subprocess.run([sys.executable, "-B", str(Path(__file__).with_name("install_local.py")), "--no-dsh-cli", *args],
                                 env=dict(os.environ, DSH_CHIEF_HOME=str(self.home)), capture_output=True)
         self.assertEqual(result.returncode, expected, result.stderr)
+        return result.stdout
 
     def test_install_cycle(self):
         self.install("init", "--dry-run")
@@ -139,3 +140,147 @@ class Tools(unittest.TestCase):
         path.write_text(json.dumps(cfg))
         self.install("sync", expected=1)
         self.assertEqual(before, (self.home/"installation.json").read_bytes())
+
+    def test_doctor_readonly_health_and_contention(self):
+        self.install("doctor", expected=1)
+        self.assertFalse(self.home.exists())
+        self.install("init")
+        self.install("sync", "--dsh-plugins-dir", str(self.dest))
+        self.install("doctor", expected=1)
+        snapshot = self.home/"board-snapshot.json"
+        snapshot.write_text('{"tasks":[]}')
+        self.morning()
+        self.assertTrue(json.loads(self.install("doctor"))["ok"])
+        lock_file = self.home/".chief.lock"
+        inode = lock_file.stat().st_ino
+        with locked(self.home):
+            self.assertFalse(json.loads(self.install("doctor", expected=1))["ok"])
+        self.assertEqual(lock_file.stat().st_ino, inode)
+        (self.home/"config.json").write_text('{"identity":false}')
+        self.install("doctor", expected=1)
+        lock_file.unlink()
+        self.install("doctor", expected=1)
+        self.assertFalse(lock_file.exists())
+
+    def morning(self):
+        script = Path(__file__).resolve().parents[1]/"runtime-components/执行器/morning-scan.py"
+        subprocess.run([sys.executable, "-B", str(script)], check=True, capture_output=True,
+                       env=dict(os.environ, DSH_CHIEF_HOME=str(self.home)))
+        return json.loads((self.home/"board-data.js").read_text().split(" = ", 1)[1][:-2])
+
+    def test_plugin_preimage_to_dashboard_id_and_safe_restore(self):
+        import shutil
+        from datetime import datetime
+        from hashlib import sha256
+        self.install("init")
+        work = self.root/"work"
+        work.mkdir()
+        cfg_file = self.home/"config.json"
+        cfg = json.loads(cfg_file.read_bytes())
+        cfg["workspaces"]["roots"] = {"chief": str(work)}
+        cfg_file.write_text(json.dumps(cfg))
+        target = work/("资料"*35 + ".txt")
+        target.write_bytes(b"original")
+        root = Path(__file__).resolve().parents[1]
+        script = """import {backupWriter} from './runtime-components/dsh-global-watch/backup.js';
+import {canonical} from './runtime-components/dsh-global-watch/guards.js';
+backupWriter(process.argv[1])(canonical(process.argv[2]),{dedupMin:0,maxMB:1,ttlDays:14},'UTC');"""
+        subprocess.run([shutil.which("node") or "node", "--input-type=module", "-e", script,
+                        str(self.home), str(target)], cwd=root, check=True)
+        row, = self.morning()["defense"]["backup"]["recentSnapshots"]
+        listed, = json.loads(self.install("backups"))
+        self.assertEqual(row["fileName"], target.name)
+        self.assertEqual(row["sizeBytes"], 8)
+        self.assertIsNotNone(datetime.fromisoformat(row["savedAt"]).tzinfo)
+        self.assertRegex(row["id"], r"^[a-zA-Z0-9._-]{1,64}$")
+        self.assertEqual(listed, dict(row, checksum="ok"))
+        checksum, = (self.home/"backups").rglob("*.sha256")
+        payload = checksum.with_suffix("")
+        target.write_bytes(b"modified")
+        self.install("restore", row["id"], "--dry-run")
+        self.assertEqual(target.read_bytes(), b"modified")
+        self.assertEqual(len(json.loads(self.install("backups"))), 1)
+        checksum.write_text("0"*64)
+        self.install("restore", row["id"], expected=1)
+        self.assertEqual(target.read_bytes(), b"modified")
+        checksum.write_text(sha256(b"original").hexdigest())
+        self.install("restore", row["id"], "--target", str(self.root/"outside"), expected=1)
+        self.install("restore", row["id"])
+        self.assertEqual(target.read_bytes(), b"original")
+        history = json.loads(self.install("backups"))
+        self.assertEqual(len(history), 2)
+        self.assertNotEqual(history[0]["id"], history[1]["id"])
+        self.assertEqual(self.morning()["defense"]["backup"]["usedBytes"], 16)
+        Path(str(payload)+".path").unlink()
+        legacy = str(payload.relative_to(self.home/"backups"))
+        self.install("restore", legacy, expected=1)
+        self.install("restore", legacy, "--target", str(work/"copy"))
+        self.assertEqual((work/"copy").read_bytes(), b"original")
+
+    def test_release_uses_chief_home_then_explicit_override(self):
+        repo = self.root/"repo"
+        repo.mkdir()
+        self.home.mkdir()
+        subprocess.run(["git","init","-q"], cwd=repo, check=True)
+        (repo/"note").write_text("private-fixture")
+        (self.home/"denylist.txt").write_text("private-fixture")
+        env = dict(os.environ, DSH_CHIEF_HOME=str(self.home))
+        env.pop("DSH_RELEASE_DENYLIST", None)
+        cmd = [sys.executable, "-B", str(Path(__file__).with_name("verify_release.py")), "--check"]
+        self.assertEqual(subprocess.run(cmd, cwd=repo, env=env, capture_output=True).returncode, 1)
+        override = self.root/"terms"
+        override.write_text("another-fixture")
+        env["DSH_RELEASE_DENYLIST"] = str(override)
+        self.assertEqual(subprocess.run(cmd, cwd=repo, env=env, capture_output=True).returncode, 0)
+
+    def test_failed_replace_keeps_selected_snapshot_at_quota(self):
+        from hashlib import sha256
+        from unittest.mock import patch
+        from shadow_backups import restore
+        self.install("init")
+        folder = self.home/"backups"/"20000101"
+        folder.mkdir(parents=True)
+        snap = folder/"123456abcdef__item.120000"
+        snap.write_bytes(b"prior")
+        Path(str(snap)+".sha256").write_text(sha256(b"prior").hexdigest())
+        target = self.home/"item"
+        target.write_bytes(b"x"*1048576)
+        cfg = json.loads((self.home/"config.json").read_bytes())
+        cfg["guard"]["backup"]["maxMB"] = 1
+        from local_io import atomic
+        def replace(path, data):
+            if path == target:
+                raise PermissionError("target in use")
+            atomic(path, data)
+        with patch("shadow_backups.atomic", replace), self.assertRaises(PermissionError):
+            restore(self.home, cfg, "20000101-120000-123456abcdef", target, False)
+        self.assertEqual(snap.read_bytes(), b"prior")
+        self.assertEqual(target.stat().st_size, 1048576)
+
+    def test_list_masks_names_flagged_by_local_privacy_terms(self):
+        self.install("init")
+        cfg_file = self.home/"config.json"
+        cfg = json.loads(cfg_file.read_bytes())
+        cfg["guard"]["sensitiveTerms"] = ["private"]
+        cfg_file.write_text(json.dumps(cfg))
+        (self.home/"denylist.txt").write_text("hidden")
+        folder = self.home/"backups"/"20000101"
+        folder.mkdir(parents=True)
+        (folder/"123456abcdef__PRIVATE-hidden.txt.120000").write_bytes(b"x")
+        raw = self.install("backups")
+        row, = json.loads(raw)
+        self.assertEqual(row["fileName"], "[REDACTED]-[REDACTED].txt")
+
+    def test_morning_lists_only_latest_five_payloads(self):
+        self.install("init")
+        folder = self.home/"backups"/"20000101"
+        folder.mkdir(parents=True)
+        for i in range(7):
+            file = folder/f"abcdef012345__example.txt.120000.{i+1}"
+            file.write_bytes(b"x")
+            os.utime(file, (i+1, i+1))
+            Path(str(file)+".path").write_text(str(self.home/"example.txt"), encoding="utf8")
+        backup = self.morning()["defense"]["backup"]
+        self.assertEqual(backup["usedBytes"], 7)
+        self.assertEqual([row["id"] for row in backup["recentSnapshots"]],
+                         [f"20000101-120000-{i}-abcdef012345" for i in range(7, 2, -1)])

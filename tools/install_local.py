@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 
 from local_io import atomic, locked
+from shadow_backups import list_backups, restore
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGINS = ("runtime-components/dsh-chief-identity", "runtime-components/dsh-global-watch",
@@ -78,10 +79,87 @@ def register_links(dest, names, args):
             subprocess.run([binary, *prefix, link], check=True)
 
 
+def verify_bundle(dest, name, receipt):
+    path = dest/name
+    linked = path.is_junction() or path.is_symlink()
+    if (receipt["mode"] not in ("copy", "junction") or not path.is_dir()
+            or linked != (receipt["mode"] == "junction")
+            or linked and path.resolve() != Path(receipt["generation"])/name
+            or manifest(path) != receipt["hashes"][name]):
+        raise ValueError("installed bundle changed or missing")
+    validate_bundle(path)
+
+
+def doctor(home):
+    report = {}
+    def check(name, action, fix):
+        try:
+            action()
+            report[name] = {"ok": True}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            report[name] = {"ok": False, "fix": fix}
+
+    def config():
+        cfg = json.loads((home/"config.json").read_bytes())
+        validate(cfg, json.loads((ROOT/"config.schema.json").read_bytes()))
+        return cfg
+
+    def mount(name):
+        receipt = json.loads((home/"installation.json").read_bytes())
+        verify_bundle(Path(receipt["dir"]), name, receipt)
+
+    def lock():
+        with locked(home, timeout=0, create=False):
+            pass
+
+    def snapshot():
+        cfg = config()
+        data = json.loads((home/cfg["board"].get("snapshotPath", "board-snapshot.json")).read_bytes())
+        cards = data.get("tasks", data.get("cards")) if isinstance(data, dict) else data
+        if not isinstance(cards, list):
+            raise ValueError("invalid board snapshot")
+
+    def morning():
+        text = (home/"board-data.js").read_text(encoding="utf-8-sig").strip()
+        if not text.startswith("window.DSH_BOARD_DATA = ") or not text.endswith(";"):
+            raise ValueError("invalid board data")
+        data = json.loads(text.removeprefix("window.DSH_BOARD_DATA = ")[:-1])
+        if not data.get("generatedAt") or not (home/"handoff.md").read_text(encoding="utf-8-sig").strip():
+            raise ValueError("missing morning products")
+
+    report["python"] = {"ok": sys.version_info >= (3, 12), "version": sys.version.split()[0]}
+    if not report["python"]["ok"]:
+        report["python"]["fix"] = "Use Python 3.12 or later."
+    check("config", config, "Check config.json against config.schema.json.")
+    for src in PLUGINS:
+        name = Path(src).name
+        check(name, lambda: mount(name), "Verify installation.json and the installed bundle; rerun sync.")
+    check("lock", lock, "Wait for the active operation or initialize the home.")
+    check("snapshot", snapshot, "Export the Team task list to the configured snapshotPath.")
+    check("morning", morning, "Run morning-scan.py to refresh board-data.js and handoff.md.")
+    ok = all(row["ok"] for row in report.values())
+    print(json.dumps(dict(ok=ok, checks=report)))
+    return 0 if ok else 1
+
+
 def run(args):
     home = Path(os.environ.get("DSH_CHIEF_HOME", Path.home()/".dsh-chief")).resolve()
     if home.is_relative_to(ROOT) and home != ROOT/"local":
         raise ValueError("choose an external home or local/")
+    if args.command == "doctor":
+        return doctor(home)
+    if args.command == "backups":
+        cfg = json.loads((home/"config.json").read_bytes())
+        print(json.dumps(list_backups(home, cfg)))
+        return
+    if args.command == "restore":
+        if not args.id:
+            raise ValueError("restore requires a snapshot ID")
+        with contextlib.nullcontext() if args.dry_run else locked(home):
+            cfg = json.loads((home/"config.json").read_bytes())
+            validate(cfg, json.loads((ROOT/"config.schema.json").read_bytes()))
+            restore(home, cfg, args.id, args.target, args.dry_run)
+        return
     with contextlib.nullcontext() if args.dry_run else locked(home):
         if args.command == "init":
             sources = [(ROOT/"config.example.json", home/"config.json"), (ROOT/DASHBOARD, home/DASHBOARD)]
@@ -113,12 +191,7 @@ def run(args):
         for name in names:
             path = dest/name
             if old:
-                linked = os.path.isjunction(path) or path.is_symlink()
-                if (not path.is_dir() or linked != (old["mode"] == "junction")
-                        or (linked and path.resolve() != Path(old["generation"])/name)
-                        or manifest(path) != old["hashes"][name]):
-                    raise ValueError("installed bundle changed or missing")
-                validate_bundle(path)
+                verify_bundle(dest, name, old)
             elif os.path.lexists(path):
                 raise ValueError("unmanaged bundle exists")
         if args.dry_run:
@@ -187,7 +260,9 @@ def run(args):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("command", choices=["init", "sync", "verify", "uninstall"])
+    p.add_argument("command", choices=["init", "sync", "verify", "uninstall", "doctor", "backups", "restore"])
+    p.add_argument("id", nargs="?")
+    p.add_argument("--target", type=Path)
     p.add_argument("--dsh-plugins-dir")
     cli = p.add_mutually_exclusive_group()
     cli.add_argument("--dsh-bin")
@@ -196,7 +271,10 @@ if __name__ == "__main__":
     p.add_argument("--mode", choices=["junction", "copy"], default="junction")
     p.add_argument("--dry-run", action="store_true")
     try:
-        run(p.parse_args())
+        args = p.parse_args()
+        if args.command != "restore" and (args.id is not None or args.target is not None):
+            p.error("snapshot ID and --target require restore")
+        sys.exit(run(args))
     except subprocess.CalledProcessError as e:
         sys.exit(f"dsh plugin add failed ({e.returncode}); retry sync after resolving the CLI error")
     except (OSError, ValueError, KeyError) as e:

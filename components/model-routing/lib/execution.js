@@ -10,8 +10,10 @@ export async function dispatch(routing, policy, tier, args, signal, invoke, log)
       signal?.throwIfAborted();
       const route = {provider, model};
       event.tried.push(route);
-      const timeout = routing.startTimeoutSec > 0 ? AbortSignal.timeout(routing.startTimeoutSec * 1000) : null;
-      const signals = [signal,timeout].filter(Boolean);
+      const deadline = new AbortController();
+      const timer = routing.startTimeoutSec > 0 ? setTimeout(() =>
+        deadline.abort(new DOMException("Start timed out","TimeoutError")), routing.startTimeoutSec * 1000) : undefined;
+      const signals = [signal,deadline.signal].filter(Boolean);
       try {
         const result = await invoke({...route, description:args.description || tier, prompt:args.prompt,
           ...(args.cwd && {cwd:args.cwd}), ...(reasoningEffort && {reasoning_effort:reasoningEffort})},
@@ -28,6 +30,8 @@ export async function dispatch(routing, policy, tier, args, signal, invoke, log)
         const code = /timeout|timed out/i.test(match[0]) ? "timeout" : match[0].toLowerCase();
         if (code !== "not allowed for this session" && !routing.fallbackOn.includes(code)) throw error;
         event.fallbackReason = code;
+      } finally {
+        clearTimeout(timer);
       }
     }
     throw new Error("No permitted candidate available in tier " + tier);

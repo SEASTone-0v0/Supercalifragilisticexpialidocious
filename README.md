@@ -50,6 +50,9 @@
   > 习惯表上限 25 条 / 2304 B；短技能仅在父卡达 S11 `done` 且用户确认后登记（≤60 行，上限 20 条）。超限返回退出码 `3`，需先合并旧条目。
 - **晨检、查账与发版自查**：
   - 晨检对账：`python -B runtime-components/执行器/morning-scan.py`（仅刷新 `handoff.md` 的 `<!--auto:begin-->`～`<!--auto:end-->`，手动内容原样保留并备份至 `handoff.md.prev`）
+  - 环境体检：`python -B tools/install_local.py doctor`（一站式核验 Python 版本、个人目录配置、DSH 插件挂载完整性与最近晨检产物，异常项直指修复建议）
+  - 备份速查：`python -B tools/install_local.py backups`（按时间倒序列出本地影子备份快照的短 ID、文件名、体积与校验状态，仅显脱敏元信息）
+  - 一键恢复：`python -B tools/install_local.py restore <快照ID>`（先校验配对 `.sha256` 完整性，再将目标文件安全回滚至指定快照，恢复前自动留存当前副本）
   - 当日账单：`python -B runtime-components/执行器/budget-report.py`
   - 发版防泄密：`python -B tools/verify_release.py --check`（另支持 `--staged` 与 `--history`）
 - **本地管家看板（零后台纯静态）**：

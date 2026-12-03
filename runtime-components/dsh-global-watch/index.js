@@ -62,24 +62,35 @@ export function apply(ctx,config){
   ctx.on("session/disposed",session=>sessions.delete(sessionKey(session)));
   const cwdFor = async exec => exec?.agent && ctx.get?.("workingDirectory")
     ? await ctx.get("workingDirectory").ensure(exec.agent,exec.signal) : exec?.agent?.session?.header?.cwd;
-  function checkTarget(cfg,cwd,file){
+  const savedTargets=new WeakMap();
+  function checkTarget(cfg,cwd,file,exec){
     const origin=cwd && workspace(cfg,canonical(cwd)), dest=workspace(cfg,file);
     const protectedFile=matches(cfg,cfg.guard.protectedPaths,file);
     if(protectedFile && origin!==cfg.workspaces.chief) return "protected-path";
     if((!dest || origin!==dest) && cfg.guard.crossWorkspaceWrite!=="allow") return "cross-workspace";
-    if(dest){
-      try {backup(file,cfg.guard.backup,zoneOf(cfg));}
+    const token=exec?.token ?? exec;
+    const saved=token && savedTargets.get(token);
+    if(dest && !saved?.has(file)){
+      try {
+        if(backup(file,cfg.guard.backup,zoneOf(cfg)) && token){
+          const files=saved ?? new Set();
+          files.add(file);
+          savedTargets.set(token,files);
+        }
+      }
       catch {if(protectedFile) return "backup-failed";}
     }
   }
-  for (const kind of ["write","edit","delete"]) {
-    ctx.on("fs/"+kind+"-intent",async(target,exec,next)=>{
-      const intent=await next();
-      const reason=checkTarget(load(),await cwdFor(exec),canonical(ctx.fs.processPath(target)));
-      if(reason) throw new Error(reason);
-      return intent;
-    },{prepend:true});
-  }
+  ctx.inject(["fs"],scoped=>{
+    for (const kind of ["write","edit","delete"]) {
+      scoped.on("fs/"+kind+"-intent",async(target,exec,next)=>{
+        const intent=await next();
+        const reason=checkTarget(load(),await cwdFor(exec),canonical(scoped.fs.processPath(target)),exec);
+        if(reason) throw new Error(reason);
+        return intent;
+      },{prepend:true});
+    }
+  });
   ctx.on("session/event",(session,event)=>{
     if(event.type==="user/message" && event.data?.source?.kind==="user") sessions.delete(sessionKey(session));
   });
@@ -114,12 +125,13 @@ export function apply(ctx,config){
       if(name==="hindsight_ingest_document"){
         const reason=ingestGate(cfg,home,args,cwd ?? process.cwd());
         if(reason) return deny(reason);
+        if(cfg.hindsight?.enabled===false) return deny("hindsight-disabled");
       }
       const boardReason=boardGate(name,args,home,cfg);
       if(boardReason) return deny(boardReason);
       const targets=writeTargets(name,args,cwd ?? process.cwd());
       for(const file of targets){
-        const reason=checkTarget(cfg,cwd,file);
+        const reason=checkTarget(cfg,cwd,file,exec);
         if(reason) return deny(reason);
       }
       if(session){
@@ -137,6 +149,7 @@ export function apply(ctx,config){
   ctx.on("tools/post-execute",(exec,result,next)=>{
     const token=exec.token ?? exec, state=pending.get(token);
     pending.delete(token);
+    savedTargets.delete(token);
     if(state){
       const {bucket,key}=state;
       if(!result.isError) bucket.delete(key);
