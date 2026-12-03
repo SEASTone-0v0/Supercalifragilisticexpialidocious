@@ -12,6 +12,17 @@ from .recurrence.rules import project_recurrence
 
 START, END = "<!-- AUTO-START -->", "<!-- AUTO-END -->"
 STATUS = {"open":"待办", "done":"已完成", "cancelled":"已取消", "pending_confirmation":"[待确认时间]"}
+BOARD_PREFIX = "window.__BOARD_DATA__ = "
+
+def board_script(board):
+    payload = json.dumps(board, ensure_ascii=False).replace("</", "<\\/").replace("\u2028","\\u2028").replace("\u2029","\\u2029")
+    return BOARD_PREFIX + payload + ";\n"
+
+def overdue_at(todo, zone):
+    if not todo["all_day"]:
+        return todo["due_at"]
+    tomorrow = datetime.fromtimestamp(todo["due_at"], zone).date() + timedelta(days=1)
+    return int(datetime.combine(tomorrow, datetime.min.time(), zone).timestamp())
 
 def atomic_write(path, data):
     data = data.encode("utf-8") if isinstance(data, str) else data
@@ -118,10 +129,9 @@ def refresh_views(db, cfg, now_dt=None, *, rebuild=False):
     now = (now_dt or datetime.now(zone)).timestamp()
     todos = [r for r in todos if r["status"] in ("open","pending_confirmation") or r["updated_at"] >= now-30*86400]
     board = {"generated_at":(now_dt or datetime.now(zone)).isoformat(), "tasks":list(tasks.values())[:200], "events":events[-30:][::-1], "todos":[
-        {**{k:t[k] for k in ("id","title","priority","due_at","all_day","rrule")}, "status":STATUS[t["status"]], "due":
+        {**{k:t[k] for k in ("id","title","priority","due_at","all_day","rrule")}, "overdue_at":overdue_at(t,zone), "status":STATUS[t["status"]], "due":
          datetime.fromtimestamp(t["due_at"],zone).strftime("%m-%d" if t["all_day"] else "%m-%d %H:%M")} for t in todos]}
-    payload = json.dumps(board, ensure_ascii=False).replace("</", "<\\/").replace("\u2028","\\u2028").replace("\u2029","\\u2029")
-    atomic_write(safe_data_path(root,"board-data.js"), "window.__BOARD_DATA__ = "+payload+";\n")
+    atomic_write(safe_data_path(root,"board-data.js"), board_script(board))
     atomic_write(safe_data_path(root,"看板.html"), ASSETS.joinpath("看板.html").read_bytes())
     atomic_write(safe_data_path(root,"calendar.ics"), calendar_bytes(todos,zone))
 

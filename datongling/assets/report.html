@@ -1,8 +1,168 @@
 <!doctype html>
 <html lang="zh-CN">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
 <title>$title</title>
-<style>body{font:16px/1.65 sans-serif;max-width:64rem;margin:auto;padding:3vw;color:#202c39}h1,h2,h3,th{color:#1e3a5f}table{width:100%;border-collapse:collapse}td,th{padding:.5em;border:1px solid #cbd5df;overflow-wrap:anywhere}tr:nth-child(even),blockquote{background:#edf3f8}@media print{tr,blockquote{break-inside:avoid}h1,h2,h3{break-after:avoid}thead{display:table-header-group}}</style>
-<main>$body</main>
+<style>
+:root{
+  --canvas:#F3F5F7;--paper:#FFFFFF;--surface:#F4F7FA;--zebra:#F8FAFC;
+  --hover:#EFF5F9;--quote-bg:#EDF4F8;--code-bg:#F3F6FA;
+  --ink:#1B2632;--ink2:#4B5B6B;--muted:#6E7E8E;
+  --primary:#1E3A5F;--accent:#155E63;--accent-soft:#E6F3F2;
+  --th-bg:#1E3A5F;--th-ink:#FFFFFF;
+  --line:#D8E1EB;--line-strong:#B9C7D6;
+  --shadow:0 1px 3px rgba(18,32,47,.05),0 10px 30px rgba(18,32,47,.06);
+  --radius:14px;
+}
+@media(prefers-color-scheme:dark){:root{
+  --canvas:#0D1214;--paper:#151D20;--surface:#1B2529;--zebra:#192226;
+  --hover:#202D32;--quote-bg:rgba(46,166,169,.12);--code-bg:#11181B;
+  --ink:#E6EEF0;--ink2:#A8B8BC;--muted:#7D9095;
+  --primary:#8BD3E6;--accent:#2EA6A9;--accent-soft:rgba(46,166,169,.16);
+  --th-bg:#1E3B4D;--th-ink:#F2F8FA;
+  --line:#28363B;--line-strong:#384B52;
+  --shadow:0 1px 3px rgba(0,0,0,.3),0 12px 32px rgba(0,0,0,.28);
+}}
+*{box-sizing:border-box}
+html,body{
+  margin:0;padding:0;background:var(--canvas);color:var(--ink);
+  font:15.5px/1.72 "PingFang SC","HarmonyOS Sans SC","Microsoft YaHei UI","Microsoft YaHei","Noto Sans SC",system-ui,-apple-system,sans-serif;
+  -webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums;
+  text-rendering:optimizeLegibility;
+}
+.page-wrap{max-width:58rem;margin:0 auto;padding:clamp(12px,3vw,30px) clamp(10px,2.5vw,20px) 40px}
+.sheet{
+  background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);
+  box-shadow:var(--shadow);overflow:hidden;
+}
+.top-stripe{height:4px;background:linear-gradient(90deg,var(--primary),var(--accent))}
+header.doc-head{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  padding:13px clamp(18px,4vw,40px);background:var(--surface);border-bottom:1px solid var(--line);
+  font-size:.78rem;color:var(--ink2);
+}
+.head-brand{display:inline-flex;align-items:center;gap:8px;font-weight:700;color:var(--primary);letter-spacing:.02em}
+.head-dot{width:8px;height:8px;border-radius:50%;background:var(--accent);flex:none}
+.head-tags{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.head-pill{
+  display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;
+  background:var(--accent-soft);color:var(--accent);font-weight:600;font-size:.74rem;
+}
+main.doc-body{
+  padding:clamp(20px,4vw,38px) clamp(18px,4vw,40px) clamp(24px,4vw,40px);
+  overflow-x:auto;-webkit-overflow-scrolling:touch;
+}
+main.doc-body > :first-child{margin-top:0}
+main.doc-body > :last-child{margin-bottom:0}
+h1,h2,h3,h4,h5,h6{
+  color:var(--primary);line-height:1.35;margin:1.5em 0 .6em;font-weight:700;
+  overflow-wrap:anywhere;word-break:break-word;
+}
+main.doc-body > h1:first-child{
+  font-size:clamp(1.45rem,3vw,1.95rem);font-weight:750;letter-spacing:-.01em;
+  margin:0 0 .9em;padding-bottom:.55em;border-bottom:2px solid var(--line-strong);
+}
+h1{font-size:1.55rem}
+h2{font-size:1.22rem;padding-left:.65rem;border-left:4px solid var(--accent);padding-bottom:.2em;border-bottom:1px solid var(--line)}
+h3{font-size:1.06rem}
+h4,h5,h6{font-size:.96rem;color:var(--ink)}
+p,ul,ol{margin:0 0 1em;max-width:100%;overflow-wrap:anywhere;word-break:break-word}
+ul,ol{padding-left:1.55em}
+li{margin:.35em 0}
+li::marker{color:var(--accent);font-weight:600}
+strong{color:var(--ink);font-weight:700}
+a{color:var(--accent);text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}
+hr{border:0;border-top:1px solid var(--line);margin:1.6em 0}
+blockquote{
+  margin:1.1em 0;padding:.8em 1.05em;background:var(--quote-bg);
+  border-left:4px solid var(--accent);border-radius:0 9px 9px 0;color:var(--ink);
+  max-width:100%;overflow-wrap:anywhere;word-break:break-word;
+}
+blockquote > :first-child{margin-top:0}
+blockquote > :last-child{margin-bottom:0}
+code{
+  font-family:"Cascadia Mono","Consolas","SFMono-Regular",ui-monospace,monospace;
+  font-size:.88em;padding:.14em .42em;border-radius:5px;
+  background:var(--code-bg);border:1px solid var(--line);color:var(--ink);
+  overflow-wrap:anywhere;word-break:break-word;
+}
+pre{
+  margin:1.1em 0;padding:13px 16px;background:var(--code-bg);
+  border:1px solid var(--line);border-radius:9px;
+  overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%;
+  line-height:1.55;font-size:.86rem;
+}
+pre code{padding:0;border:0;background:transparent;font-size:inherit;overflow-wrap:normal;word-break:normal}
+table{
+  width:100%;border-collapse:collapse;margin:1.2em 0;font-size:.9rem;
+  line-height:1.55;border:1px solid var(--line-strong);
+}
+thead th{
+  background:var(--th-bg);color:var(--th-ink);font-weight:650;
+  text-align:left;vertical-align:bottom;border:1px solid var(--th-bg);
+}
+th,td{
+  padding:.58em .75em;border:1px solid var(--line);vertical-align:top;
+  min-width:6.2rem;overflow-wrap:anywhere;
+}
+tbody tr:nth-child(even){background:var(--zebra)}
+tbody tr:hover{background:var(--hover)}
+footer.doc-foot{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  padding:12px clamp(18px,4vw,40px);background:var(--surface);border-top:1px solid var(--line);
+  font-size:.76rem;color:var(--muted);
+}
+@media(max-width:640px){
+  .page-wrap{padding:8px 8px 24px}
+  .sheet{border-radius:11px}
+  header.doc-head,footer.doc-foot{padding:10px 14px}
+  main.doc-body{padding:16px 14px 20px}
+  table{font-size:.85rem}
+  th,td{padding:.48em .58em;min-width:5.5rem}
+}
+@media print{
+  @page{size:A4;margin:15mm 13mm 17mm}
+  :root{
+    --canvas:#FFFFFF;--paper:#FFFFFF;--surface:#F4F7FA;--zebra:#F6F9FC;
+    --hover:transparent;--quote-bg:#EEF4F8;--code-bg:#F5F7FA;
+    --ink:#1B2632;--ink2:#4B5B6B;--muted:#5E6E7E;
+    --primary:#1E3A5F;--accent:#155E63;--accent-soft:#E6F3F2;
+    --th-bg:#1E3A5F;--th-ink:#FFFFFF;--line:#CBD5DF;--line-strong:#9FB0C2;
+  }
+  html,body{background:#fff !important;color:#1B2632 !important;font-size:10.5pt;line-height:1.6}
+  .page-wrap{max-width:none;margin:0;padding:0}
+  .sheet{border:0;border-radius:0;box-shadow:none;overflow:visible}
+  .top-stripe,thead th,tbody tr:nth-child(even),blockquote,.head-pill{
+    -webkit-print-color-adjust:exact;print-color-adjust:exact;
+  }
+  header.doc-head,footer.doc-foot{padding:7px 0;background:transparent !important}
+  main.doc-body{padding:14px 0 12px;overflow:visible}
+  h1,h2,h3,h4,h5,h6{break-after:avoid;page-break-after:avoid}
+  tr,blockquote,pre{break-inside:avoid;page-break-inside:avoid}
+  thead{display:table-header-group}
+  table{width:100%;font-size:9.2pt}
+  th,td{min-width:0;padding:5px 7px}
+  pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
+  a{color:#1E3A5F;text-decoration:none}
+}
+</style>
+</head>
+<body>
+<div class="page-wrap">
+  <article class="sheet">
+    <div class="top-stripe" aria-hidden="true"></div>
+    <header class="doc-head">
+      <span class="head-brand"><span class="head-dot" aria-hidden="true"></span>大统领 · 智能导出报告</span>
+      <span class="head-tags"><span class="head-pill">A4 排版就绪</span><span>离线静态归档</span></span>
+    </header>
+    <main class="doc-body">$body</main>
+    <footer class="doc-foot">
+      <span>由大统领本地引擎生成 · 自适应屏幕与打印排版</span>
+      <span>支持浏览器打印导出 PDF（A4）</span>
+    </footer>
+  </article>
+</div>
+</body>
 </html>

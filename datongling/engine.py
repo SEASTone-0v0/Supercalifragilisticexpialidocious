@@ -11,6 +11,7 @@ from .ingest import IMAGE_LIMIT, IMAGE_NOTICE, extract_attachment, fetch_article
 from .llm import Budget, BudgetExceeded, InvalidStructure, Router, compact, text_tokens
 from .schemas import AttachmentRef, Contract, DeliverableSpec, ExtractionResult, TodoDraft
 from .timeparse import build_14d_anchor_table, reconcile_due_time
+from .templates import TemplateBoundsError
 
 class Action(Contract):
     tool: Literal["search_history_tasks","read_task_revision","upsert_todo","render_deliverable","ask_clarification"]
@@ -84,7 +85,7 @@ class Engine:
                 if not db.finish_task(ident,token,"failed",now.timestamp()):
                     raise
                 key, cause = f"error:{ident}", errors.exceptions[0]
-                reason = str(cause) if isinstance(cause,(InvalidStructure,BudgetExceeded)) else "请检查材料和模型配置后重试"
+                reason = str(cause) if isinstance(cause,(InvalidStructure,BudgetExceeded,TemplateBoundsError)) else "请检查材料和模型配置后重试"
                 message = f"⚠️ 任务 T{ident:03} 执行未成功：{reason}"
                 db.append_event("error",key,message,now,task_id=ident)
                 db.enqueue_delivery(key,task["chat_key"],message,task_id=ident)

@@ -202,6 +202,12 @@ def markup(ir, fmt):
         else:
             prefix = "#"*min(6,b.level+1)+" " if b.kind == "heading" else "> " if b.kind == "callout" else ""
             value = markdown(b.text)
+            if b.kind == "paragraph":
+                # markdown() already escapes * and encodes >. Escape the ordered-list delimiter, not its digit.
+                if re.match(r"^( {4}| {0,3}\t)", value):
+                    value = f"&#{ord(value[0])};" + value[1:]
+                value = re.sub(r"^( {0,3})(#{1,6}(?=\s|$)|[-+](?=\s|$)|-{3,}(?=\s*$)|~{3,})", r"\1\\\2", value)
+                value = re.sub(r"^( {0,3}[0-9]{1,9})([.)])(?=\s|$)", r"\1\\\2", value)
             lines.append(prefix + ("**"+value+"**" if b.bold else value))
     md = "\n\n".join(lines)+"\n"
     if fmt == "md":

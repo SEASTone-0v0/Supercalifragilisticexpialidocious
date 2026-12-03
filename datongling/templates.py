@@ -9,16 +9,16 @@ XML_INVALID = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]
 def xml_text(text):
     return XML_INVALID.sub("", text)
 
+class TemplateBoundsError(ValueError):
+    pass
+
 def excel_value(value, sheet, coordinate):
     if not isinstance(value, str):
         return value
     cleaned = xml_text(value)
     if len(cleaned) > 32767:
-        raise ValueError(f"{sheet}!{coordinate} 超出单元格上限 32767 字符，原始长度 {len(value)}，清洗后 {len(cleaned)}")
+        raise TemplateBoundsError(f"{sheet}!{coordinate} 超出单元格上限 32767 字符，原始长度 {len(value)}，清洗后 {len(cleaned)}")
     return cleaned
-
-class TemplateBoundsError(ValueError):
-    pass
 
 def validate_bounds(root,ir):
     from openpyxl.utils.cell import coordinate_to_tuple

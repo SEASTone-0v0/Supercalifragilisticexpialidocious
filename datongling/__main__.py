@@ -1,5 +1,5 @@
 import re, argparse, asyncio, logging, os, sys
-import json, socket, subprocess, time
+import json, socket, subprocess, time, tomllib
 from datetime import datetime, time as clock_time
 from importlib.metadata import requires, version
 from pathlib import Path
@@ -83,10 +83,12 @@ async def ask(inbox, args):
     key = ("cli","cli:local")
     inbox._flush(key,inbox.groups[key])
     await Engine(inbox.db,inbox.cfg).run_once(result)
-    row = inbox.db.one("""SELECT text_body,files_json FROM deliveries WHERE task_id=(
-        SELECT task_id FROM messages WHERE channel='cli' AND msg_id=?) ORDER BY rowid DESC LIMIT 1""",(env.msg_id,))
-    if row:
+    row = inbox.db.one("""SELECT d.text_body,d.files_json,t.status FROM messages m
+        JOIN tasks t ON t.id=m.task_id LEFT JOIN deliveries d ON d.task_id=t.id
+        WHERE m.channel='cli' AND m.msg_id=? ORDER BY d.rowid DESC LIMIT 1""",(env.msg_id,))
+    if row and row[0] is not None:
         print(row[0],*(str(inbox.cfg["data_dir"]/a["rel_path"]) for a in json.loads(row[1])),sep="\n")
+    return int(row is not None and row["status"] == "failed")
 
 def background(cfg, action):
     root = cfg["data_dir"]
@@ -216,9 +218,13 @@ def main():
     args = parser.parse_args()
     if args.cmd == "check":
         return check()
+    try:
+        cfg = load_config(initialize=args.cmd != "bg")
+    except tomllib.TOMLDecodeError:
+        print("配置错误：请检查 config.toml 的 TOML 语法",file=sys.stderr)
+        return 1
     if args.cmd == "bg":
-        return background(load_config(initialize=False), args.action)
-    cfg = load_config()
+        return background(cfg, args.action)
     def open_inbox():
         from .ingest import Inbox
         return Inbox(Database(cfg["data_dir"]/"assistant.db"),cfg)
@@ -252,7 +258,7 @@ def main():
             refresh_views(inbox.db,cfg)
         return int(not result.handled)
     else:
-        asyncio.run(ask(inbox,args))
+        return asyncio.run(ask(inbox,args))
 
 if __name__=="__main__":
     raise SystemExit(main())

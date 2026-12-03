@@ -1,87 +1,200 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">
 <title>大统领 · 工作看板</title>
 <style>
 :root{
-  --bg:#F6F7F6;--card:#FFFFFF;--subtle:#F1F4F3;--hover:#E9EFEF;
-  --ink:#162629;--ink2:#556669;--muted:#7D8E91;--line:#E2E8E7;--line2:#CBD5D4;
-  --brand:#155E63;--brand-s:#E6F3F2;--brand-i:#0E4A4E;
+  --bg:#F5F7F6;--card:#FFFFFF;--subtle:#F0F4F3;--hover:#E7EEEE;
+  --ink:#162629;--ink2:#4D5E62;--muted:#75878B;--line:#E0E7E6;--line2:#C7D3D2;
+  --brand:#155E63;--brand-h:#0F4C50;--brand-s:#E5F2F1;--brand-i:#0E4A4E;
   --ok:#15803D;--ok-bg:#E7F6EC;--info:#1D64D8;--info-bg:#E9F1FF;
   --warn:#B45309;--warn-bg:#FEF3C7;--err:#C23B4B;--err-bg:#FDECEF;
   --ex-d-bg:#DBEAFE;--ex-d:#1D4ED8;--ex-x-bg:#DCFCE7;--ex-x:#15803D;
   --ex-p-bg:#FEE2E2;--ex-p:#B91C1C;--ex-s-bg:#FFEDD5;--ex-s:#C2410C;
   --ex-w-bg:#E0F2FE;--ex-w:#0369A1;
-  --sh:0 1px 2px rgba(17,36,39,.04),0 6px 20px rgba(17,36,39,.035);--r:14px;
+  --sh:0 1px 2px rgba(17,36,39,.04),0 6px 20px rgba(17,36,39,.04);--r:14px;--rs:9px;
+  color-scheme:light dark;
 }
-@media(prefers-color-scheme:dark){:root{
-  --bg:#101516;--card:#171F21;--subtle:#1E282A;--hover:#243133;
-  --ink:#EAF1F0;--ink2:#9EB0B3;--muted:#728589;--line:#263336;--line2:#344548;
-  --brand:#2EA6A9;--brand-s:rgba(46,166,169,.16);--brand-i:#7BE0E2;
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0F1415;--card:#161E20;--subtle:#1D2729;--hover:#243134;
+  --ink:#EAF1F0;--ink2:#A2B4B7;--muted:#778B8F;--line:#263336;--line2:#36474A;
+  --brand:#2EA6A9;--brand-h:#3BB8BB;--brand-s:rgba(46,166,169,.16);--brand-i:#7EE2E4;
   --ok:#4ADE80;--ok-bg:rgba(34,197,94,.14);--info:#60A5FA;--info-bg:rgba(59,130,246,.16);
   --warn:#FBBF24;--warn-bg:rgba(245,158,11,.15);--err:#FB7185;--err-bg:rgba(244,63,94,.16);
   --ex-d-bg:rgba(59,130,246,.2);--ex-d:#93C5FD;--ex-x-bg:rgba(34,197,94,.18);--ex-x:#86EFAC;
   --ex-p-bg:rgba(239,68,68,.2);--ex-p:#FCA5A5;--ex-s-bg:rgba(249,115,22,.2);--ex-s:#FDBA74;
   --ex-w-bg:rgba(14,165,233,.2);--ex-w:#7DD3FC;
-  --sh:0 1px 2px rgba(0,0,0,.25),0 8px 24px rgba(0,0,0,.22);
+  --sh:0 1px 2px rgba(0,0,0,.28),0 8px 24px rgba(0,0,0,.24);
 }}
+:root[data-theme="dark"]{
+  --bg:#0F1415;--card:#161E20;--subtle:#1D2729;--hover:#243134;
+  --ink:#EAF1F0;--ink2:#A2B4B7;--muted:#778B8F;--line:#263336;--line2:#36474A;
+  --brand:#2EA6A9;--brand-h:#3BB8BB;--brand-s:rgba(46,166,169,.16);--brand-i:#7EE2E4;
+  --ok:#4ADE80;--ok-bg:rgba(34,197,94,.14);--info:#60A5FA;--info-bg:rgba(59,130,246,.16);
+  --warn:#FBBF24;--warn-bg:rgba(245,158,11,.15);--err:#FB7185;--err-bg:rgba(244,63,94,.16);
+  --ex-d-bg:rgba(59,130,246,.2);--ex-d:#93C5FD;--ex-x-bg:rgba(34,197,94,.18);--ex-x:#86EFAC;
+  --ex-p-bg:rgba(239,68,68,.2);--ex-p:#FCA5A5;--ex-s-bg:rgba(249,115,22,.2);--ex-s:#FDBA74;
+  --ex-w-bg:rgba(14,165,233,.2);--ex-w:#7DD3FC;
+  --sh:0 1px 2px rgba(0,0,0,.28),0 8px 24px rgba(0,0,0,.24);
+}
 *{box-sizing:border-box}
-html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "PingFang SC","HarmonyOS Sans SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
-main{max-width:1120px;margin:0 auto;padding:clamp(16px,4vw,38px) clamp(14px,3vw,24px) 52px}
-header.hero{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap;padding-bottom:18px;margin-bottom:20px;border-bottom:1px solid var(--line)}
-.hero-left{display:flex;align-items:center;gap:14px}
-.mark{width:44px;height:44px;border-radius:12px;background:var(--brand);color:#fff;display:grid;place-items:center;flex:none;box-shadow:0 6px 16px rgba(21,94,99,.22)}
+html,body{
+  margin:0;background:var(--bg);color:var(--ink);
+  font:15px/1.6 "PingFang SC","HarmonyOS Sans SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,-apple-system,sans-serif;
+  -webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums;
+}
+main{max-width:1140px;margin:0 auto;padding:clamp(14px,3.5vw,32px) clamp(12px,3vw,24px) 48px}
+header.hero{
+  display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap;
+  padding-bottom:16px;margin-bottom:18px;border-bottom:1px solid var(--line);
+}
+.hero-left{display:flex;align-items:center;gap:14px;min-width:0}
+.mark{
+  width:44px;height:44px;border-radius:12px;background:var(--brand);color:#fff;
+  display:grid;place-items:center;flex:none;box-shadow:0 6px 16px rgba(21,94,99,.22);
+}
 .mark svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-h1{margin:0;font-size:clamp(1.45rem,3vw,1.95rem);font-weight:750;letter-spacing:-.01em;line-height:1.2}
+h1{margin:0;font-size:clamp(1.38rem,3vw,1.9rem);font-weight:750;letter-spacing:-.01em;line-height:1.2}
 .hero-sub{margin-top:4px;font-size:.84rem;color:var(--ink2)}
 .hero-badges{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.meta-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:999px;background:var(--card);border:1px solid var(--line);font-size:.8rem;color:var(--ink2);box-shadow:var(--sh)}
-.meta-pill.accent{background:var(--brand-s);border-color:rgba(21,94,99,.2);color:var(--brand-i);font-weight:600}
-#stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:20px}
-.kpi{position:relative;background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;box-shadow:var(--sh);display:flex;align-items:center;justify-content:space-between;gap:12px;overflow:hidden}
+.meta-pill{
+  display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;
+  background:var(--card);border:1px solid var(--line);font-size:.79rem;color:var(--ink2);box-shadow:var(--sh);
+  white-space:nowrap;flex:none;
+}
+.meta-pill.accent{background:var(--brand-s);border-color:rgba(21,94,99,.22);color:var(--brand-i);font-weight:600}
+.tool-btn{
+  display:inline-flex;align-items:center;gap:5px;padding:5px 11px;border-radius:999px;
+  background:var(--card);border:1px solid var(--line2);font:inherit;font-size:.79rem;font-weight:500;
+  color:var(--ink2);cursor:pointer;box-shadow:var(--sh);transition:all .14s;
+}
+.tool-btn:hover{border-color:var(--brand);color:var(--brand-i);background:var(--brand-s)}
+
+.notice-banner{
+  background:var(--card);border:1px solid rgba(180,83,9,.32);border-left:4px solid var(--warn);
+  border-radius:var(--r);padding:13px 16px;margin-bottom:18px;box-shadow:var(--sh);
+  font-size:.86rem;color:var(--ink);line-height:1.55;
+}
+.notice-banner[hidden]{display:none}
+.notice-banner strong{color:var(--warn)}
+
+.delivery-banner{
+  background:var(--card);border:1px solid rgba(194,59,75,.32);border-left:4px solid var(--warn);
+  border-radius:var(--r);padding:15px 18px;margin-bottom:18px;box-shadow:var(--sh);
+}
+.delivery-banner[hidden]{display:none}
+.delivery-banner .panel-head h2{color:var(--warn)}
+
+#stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin-bottom:18px}
+.kpi{
+  position:relative;background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+  padding:15px 17px;box-shadow:var(--sh);display:flex;align-items:center;justify-content:space-between;gap:12px;overflow:hidden;
+}
 .kpi::after{content:"";position:absolute;inset:0 auto 0 0;width:4px;background:var(--brand)}
-.kpi.warn-glow{border-color:rgba(194,59,75,.28)}.kpi.warn-glow::after{background:var(--err)}.kpi.ok-glow::after{background:var(--ok)}
+.kpi.warn-glow{border-color:rgba(194,59,75,.28)}.kpi.warn-glow::after{background:var(--err)}
+.kpi.amber-glow{border-color:rgba(180,83,9,.3)}.kpi.amber-glow::after{background:var(--warn)}
+.kpi.ok-glow::after{background:var(--ok)}
 .kpi-label{font-size:.82rem;color:var(--ink2);font-weight:500}
-.kpi-val{display:block;font-size:clamp(1.6rem,3vw,2.15rem);font-weight:750;line-height:1.15;margin-top:4px}
+.kpi-val{display:block;font-size:clamp(1.55rem,3vw,2.1rem);font-weight:750;line-height:1.15;margin-top:4px}
 .kpi-note{font-size:.75rem;color:var(--muted);margin-top:2px}
 .kpi-icon{width:40px;height:40px;border-radius:11px;background:var(--brand-s);color:var(--brand);display:grid;place-items:center;flex:none}
-.kpi.warn-glow .kpi-icon{background:var(--err-bg);color:var(--err)}.kpi.ok-glow .kpi-icon{background:var(--ok-bg);color:var(--ok)}
+.kpi.warn-glow .kpi-icon{background:var(--err-bg);color:var(--err)}
+.kpi.amber-glow .kpi-icon{background:var(--warn-bg);color:var(--warn)}
+.kpi.ok-glow .kpi-icon{background:var(--ok-bg);color:var(--ok)}
 .kpi-icon svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
+.filter-bar{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+  padding:10px 14px;margin-bottom:18px;box-shadow:var(--sh);
+}
+.search-box{position:relative;flex:1;min-width:220px;display:flex;align-items:center}
+.search-box svg{position:absolute;left:11px;width:16px;height:16px;stroke:var(--muted);fill:none;stroke-width:2;pointer-events:none}
+.search-box input{
+  width:100%;font:inherit;font-size:.86rem;color:var(--ink);background:var(--subtle);
+  border:1px solid var(--line2);border-radius:var(--rs);padding:7px 32px 7px 33px;
+  transition:border-color .15s,box-shadow .15s,background .15s;
+}
+.search-box input:focus{outline:none;border-color:var(--brand);background:var(--card);box-shadow:0 0 0 3px var(--brand-s)}
+.search-clear{
+  position:absolute;right:7px;border:0;background:transparent;color:var(--muted);
+  cursor:pointer;font-size:1rem;line-height:1;padding:2px 6px;border-radius:5px;
+}
+.search-clear:hover{color:var(--ink);background:var(--hover)}
+.search-clear[hidden]{display:none}
+.filter-summary{font-size:.79rem;color:var(--ink2);white-space:nowrap}
+
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-bottom:18px;align-items:start}
 section.panel{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:18px 20px;box-shadow:var(--sh);min-width:0}
 .panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px}
 .panel-head h2{margin:0;font-size:1rem;font-weight:700;display:flex;align-items:center;gap:7px}
-.panel-head h2 svg{width:17px;height:17px;stroke:var(--brand);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.tabs{display:inline-flex;gap:4px;padding:3px;border-radius:9px;background:var(--subtle);border:1px solid var(--line)}
-.tab{border:0;background:transparent;color:var(--ink2);font:inherit;font-size:.78rem;font-weight:600;padding:4px 10px;border-radius:7px;cursor:pointer;transition:all .14s}
+.panel-head h2 svg{width:17px;height:17px;stroke:var(--brand);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.tabs{display:inline-flex;gap:3px;padding:3px;border-radius:9px;background:var(--subtle);border:1px solid var(--line);flex-wrap:wrap;max-width:100%}
+.tab{border:0;background:transparent;color:var(--ink2);font:inherit;font-size:.77rem;font-weight:600;padding:4px 9px;border-radius:7px;cursor:pointer;transition:all .14s;white-space:nowrap}
 .tab:hover{color:var(--ink)}.tab.active{background:var(--card);color:var(--brand-i);box-shadow:0 1px 3px rgba(0,0,0,.08)}
+
 .item{padding:12px 0;border-top:1px solid var(--line)}.item:first-child{border-top:0;padding-top:2px}.item:last-child{padding-bottom:2px}
+.item.item-warn{background:linear-gradient(90deg,var(--warn-bg),transparent 72%);margin:0 -10px;padding:11px 10px;border-radius:var(--rs)}
+.item.item-fail{background:linear-gradient(90deg,var(--err-bg),transparent 72%);margin:0 -10px;padding:11px 10px;border-radius:var(--rs)}
 .row-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
-.title{font-weight:600;line-height:1.45;overflow-wrap:anywhere}.item.done-item .title{color:var(--muted);text-decoration:line-through}
+.delivery-banner .row-top{flex-wrap:wrap}
+.title{font-weight:600;line-height:1.45;overflow-wrap:anywhere;min-width:0}.item.done-item .title{color:var(--muted);text-decoration:line-through}
 .tid{display:inline-block;font-size:.74rem;font-weight:700;padding:1px 7px;border-radius:6px;background:var(--subtle);color:var(--ink2);margin-right:7px;font-family:ui-monospace,Consolas,monospace}
-.meta-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px;font-size:.79rem;color:var(--muted)}
-.pill{display:inline-flex;align-items:center;padding:1px 8px;border-radius:999px;font-size:.74rem;font-weight:600;white-space:nowrap}
+.meta-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px;font-size:.78rem;color:var(--muted)}
+.pill{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border-radius:999px;font-size:.73rem;font-weight:600;white-space:nowrap;flex:none}
 .pill.done{background:var(--ok-bg);color:var(--ok)}.pill.run{background:var(--info-bg);color:var(--info)}
 .pill.wait,.pill.high{background:var(--warn-bg);color:var(--warn)}.pill.late{background:var(--err-bg);color:var(--err)}.pill.muted{background:var(--subtle);color:var(--ink2)}
-.chain{display:inline-flex;align-items:center;padding:1px 8px;border-radius:999px;background:var(--brand-s);color:var(--brand-i);font-size:.74rem;font-weight:700}
+.pill.anchor{background:var(--brand-s);color:var(--brand-i)}
+.chain{display:inline-flex;align-items:center;padding:1px 8px;border-radius:999px;background:var(--brand-s);color:var(--brand-i);font-size:.73rem;font-weight:700}
 .ver-list{margin:8px 0 0 4px;padding-left:12px;border-left:2px solid var(--line);display:flex;flex-direction:column;gap:6px}
-.ver-row{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
-.ver-tag{font-size:.73rem;font-weight:700;padding:1px 6px;border-radius:5px;background:var(--subtle);color:var(--ink2)}
-.art-link{display:inline-flex;align-items:center;gap:5px;padding:3px 9px 3px 5px;border-radius:7px;background:var(--subtle);border:1px solid var(--line);color:var(--ink);text-decoration:none;font-size:.81rem;transition:all .14s}
+.ver-row{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
+.ver-tag{font-size:.73rem;font-weight:700;padding:1px 6px;border-radius:5px;background:var(--subtle);color:var(--ink2);flex:none}
+.ver-day{font-size:.73rem;color:var(--muted);flex:none}
+.art-link{
+  display:inline-flex;align-items:center;gap:5px;padding:3px 9px 3px 5px;border-radius:7px;
+  background:var(--subtle);border:1px solid var(--line);color:var(--ink);text-decoration:none;
+  font-size:.81rem;transition:all .14s;max-width:100%;overflow-wrap:anywhere;
+}
 .art-link:hover{border-color:var(--brand);background:var(--brand-s);color:var(--brand-i)}
-.ext{font-size:.67rem;font-weight:700;padding:1px 5px;border-radius:4px}
+.file-tag{
+  display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:7px;
+  background:var(--subtle);border:1px solid var(--line);color:var(--ink2);font-size:.79rem;
+  max-width:100%;overflow-wrap:anywhere;
+}
+.ext{font-size:.67rem;font-weight:700;padding:1px 5px;border-radius:4px;flex:none}
 .ext-docx{background:var(--ex-d-bg);color:var(--ex-d)}.ext-xlsx{background:var(--ex-x-bg);color:var(--ex-x)}
 .ext-pdf{background:var(--ex-p-bg);color:var(--ex-p)}.ext-pptx{background:var(--ex-s-bg);color:var(--ex-s)}
 .ext-web{background:var(--ex-w-bg);color:var(--ex-w)}.ext-other{background:var(--hover);color:var(--ink2)}
+.d-body{margin-top:6px;font-size:.86rem;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink)}
+
 .timeline{position:relative;margin:4px 0 0 8px;padding-left:18px;border-left:2px solid var(--line)}
 .tl-item{position:relative;padding:0 0 14px}.tl-item:last-child{padding-bottom:2px}
 .tl-item::before{content:"";position:absolute;left:-24px;top:6px;width:10px;height:10px;border-radius:50%;background:var(--card);border:2.5px solid var(--brand)}
-.tl-time{font-size:.76rem;color:var(--muted);margin-bottom:2px}
-.tl-text{font-size:.9rem;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
-.empty{padding:18px 6px;text-align:center;color:var(--muted);font-size:.86rem}
-@media(max-width:780px){.grid,#stats{grid-template-columns:1fr}.kpi{padding:13px 15px}}
-@media print{body{background:#fff;color:#111}main{max-width:none;padding:0}.tabs{display:none}.kpi,section.panel,.meta-pill{box-shadow:none;break-inside:avoid}.grid{grid-template-columns:1fr}}
+.tl-item.tl-ok::before{border-color:var(--ok)}.tl-item.tl-warn::before{border-color:var(--warn)}.tl-item.tl-err::before{border-color:var(--err)}
+.tl-time{font-size:.76rem;color:var(--muted);margin-bottom:2px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.tl-text{font-size:.89rem;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+
+.empty-box{padding:20px 10px;text-align:center;color:var(--muted);font-size:.86rem;display:flex;flex-direction:column;align-items:center;gap:8px}
+.empty-reset{border:1px solid var(--line2);background:var(--card);color:var(--ink2);font:inherit;font-size:.78rem;padding:4px 12px;border-radius:999px;cursor:pointer}
+.empty-reset:hover{border-color:var(--brand);color:var(--brand-i);background:var(--brand-s)}
+
+@media(max-width:820px){.grid{grid-template-columns:1fr}}
+@media(max-width:560px){
+  main{padding:12px 10px 32px}
+  section.panel{padding:15px 14px}
+  #stats{grid-template-columns:1fr}
+  .kpi{padding:13px 14px}
+  .filter-bar{padding:9px 11px}
+  .search-box{min-width:100%}
+}
+@media print{
+  body{background:#fff !important;color:#111 !important}
+  main{max-width:none;padding:0}
+  .tabs,.filter-bar,.tool-btn{display:none !important}
+  .kpi,section.panel,.meta-pill,.delivery-banner{box-shadow:none;break-inside:avoid}
+  .grid{grid-template-columns:1fr}
+}
 </style>
 </head>
 <body>
@@ -89,10 +202,18 @@ section.panel{background:var(--card);border:1px solid var(--line);border-radius:
   <header class="hero">
     <div class="hero-left">
       <div class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="6" rx="1.5"/><rect x="14" y="14" width="7" height="6" rx="1.5"/></svg></div>
-      <div><h1>大统领 · 工作看板</h1><div class="hero-sub">待办事项、成品演进与近期动态一页总览</div></div>
+      <div><h1>大统领 · 工作看板</h1><div class="hero-sub">待办事项、周期锚点、成品演进与近期动态一页总览</div></div>
     </div>
-    <div id="hero-badges" class="hero-badges"><span class="meta-pill accent">离线可用 · 双击即开</span></div>
+    <div id="hero-badges" class="hero-badges">
+      <span class="meta-pill accent">离线可用 · 双击即开</span>
+      <button id="theme-toggle" class="tool-btn" type="button">外观：自动</button>
+      <button id="print-btn" class="tool-btn" type="button">打印 / 导出 PDF</button>
+    </div>
   </header>
+
+  <section id="missing-data" class="notice-banner" hidden>
+    <strong>未加载到快照数据（board-data.js）：</strong>请确认 <code>board-data.js</code> 与当前看板位于同一目录，或通过本地工作台服务访问 <code>/board</code> 视图。
+  </section>
 
   <section id="stats" aria-label="核心指标">
     <div id="kpi-todo" class="kpi">
@@ -107,7 +228,28 @@ section.panel{background:var(--card);border:1px solid var(--line);border-radius:
       <div><div class="kpi-label">产出成品版本</div><strong id="kpi-ver-val" class="kpi-val">0</strong><div class="kpi-note">含全部历史演进</div></div>
       <div class="kpi-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M9 13h6M9 17h4"/></svg></div>
     </div>
+    <div id="kpi-deliv" class="kpi amber-glow" hidden>
+      <div><div class="kpi-label">待核对投递</div><strong id="kpi-deliv-val" class="kpi-val">0</strong><div id="kpi-deliv-note" class="kpi-note">请前往工作台确认</div></div>
+      <div class="kpi-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18.4A2 2 0 0 0 3.5 21h17a2 2 0 0 0 1.7-2.6L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg></div>
+    </div>
   </section>
+
+  <section id="delivery-alerts" class="delivery-banner" hidden>
+    <div class="panel-head">
+      <h2><svg viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18.4A2 2 0 0 0 3.5 21h17a2 2 0 0 0 1.7-2.6L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>待核对投递告警（含状态未知）</h2>
+      <span id="delivery-count" class="meta-pill">0 条告警</span>
+    </div>
+    <div id="deliveries"></div>
+  </section>
+
+  <div class="filter-bar">
+    <div class="search-box">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+      <input id="search" type="search" aria-label="关键词过滤" placeholder="搜索待办、任务、成品文件名或动态…">
+      <button id="search-clear" class="search-clear" type="button" title="清空关键词" hidden>×</button>
+    </div>
+    <span id="filter-summary" class="filter-summary">显示全部记录</span>
+  </div>
 
   <div class="grid">
     <section class="panel">
@@ -138,37 +280,177 @@ section.panel{background:var(--card);border:1px solid var(--line);border-radius:
 <script src="./board-data.js"></script>
 <script>
 "use strict";
-const data = window.__BOARD_DATA__ || {tasks:[], todos:[], events:[]};
-const tasks = Array.isArray(data.tasks) ? data.tasks : [], todos = Array.isArray(data.todos) ? data.todos : [], events = Array.isArray(data.events) ? data.events : [];
+const hasBoardData = Boolean(window.__BOARD_DATA__ && typeof window.__BOARD_DATA__ === "object");
+const data = hasBoardData ? window.__BOARD_DATA__ : {tasks:[], todos:[], events:[], deliveries:[]};
+const tasks = Array.isArray(data.tasks) ? data.tasks : [];
+const todos = Array.isArray(data.todos) ? data.todos : [];
+const events = Array.isArray(data.events) ? data.events : [];
+const deliveries = Array.isArray(data.deliveries) ? data.deliveries : [];
 const get = id => document.getElementById(id);
-function el(tag, text, cls){ const n = document.createElement(tag); if(text !== undefined && text !== null) n.textContent = text; if(cls) n.className = cls; return n; }
-function isLate(t){ return t.status === "待办" && Date.now() >= (t.due_at + (t.all_day ? 86400 : 0)) * 1000; }
-function isOpenTodo(t){ return t.status === "待办" || t.status === "[待确认时间]"; }
+
+function el(tag, text, cls){
+  const n = document.createElement(tag);
+  if(text !== undefined && text !== null) n.textContent = String(text);
+  if(cls) n.className = cls;
+  return n;
+}
+function safeHref(href){
+  const s = String(href || "").trim();
+  if(!s || s.startsWith("//") || /^[a-z][a-z0-9+.-]*:/i.test(s)) return "";
+  if(s.startsWith("./artifacts/") || s.startsWith("/artifacts/") || s.startsWith("/preview/")) return s;
+  return "";
+}
+function fmtStamp(sec, withTime){
+  if(typeof sec !== "number" || !Number.isFinite(sec)) return "";
+  const d = new Date(sec * 1000), p = n => String(n).padStart(2, "0");
+  const base = p(d.getMonth() + 1) + "-" + p(d.getDate());
+  return withTime ? (base + " " + p(d.getHours()) + ":" + p(d.getMinutes())) : base;
+}
+function normTodoStatus(raw){
+  if(raw === "open") return "待办";
+  if(raw === "done") return "已完成";
+  if(raw === "cancelled") return "已取消";
+  if(raw === "pending_confirmation") return "[待确认时间]";
+  return String(raw || "待办");
+}
+function isOpenTodo(t){
+  const st = normTodoStatus(t.status);
+  return st === "待办" || st === "[待确认时间]";
+}
+function isLate(t){
+  return normTodoStatus(t.status) === "待办" && typeof t.due_at === "number" && Date.now() >= (t.overdue_at ?? (t.all_day ? new Date(t.due_at * 1000).setHours(24, 0, 0, 0) / 1000 : t.due_at)) * 1000;
+}
 function extInfo(name){
-  const ext = (name.includes(".") ? name.split(".").pop() : "FILE").toUpperCase().slice(0, 6);
+  const s = String(name || "FILE");
+  const ext = (s.includes(".") ? s.split(".").pop() : "FILE").toUpperCase().slice(0, 6);
   const cls = /^(DOCX?|RTF)$/.test(ext) ? "ext-docx" : /^(XLSX?|CSV)$/.test(ext) ? "ext-xlsx"
     : ext === "PDF" ? "ext-pdf" : /^PPTX?$/.test(ext) ? "ext-pptx" : /^(HTML?|MD)$/.test(ext) ? "ext-web" : "ext-other";
   return [ext, cls];
 }
+const weekNames = {MO:"一",TU:"二",WE:"三",TH:"四",FR:"五",SA:"六",SU:"日"};
+function parseRRule(rrule){
+  if(!rrule) return "";
+  const map = {};
+  for(const part of String(rrule).split(";")){
+    const [k, v] = part.split("=");
+    if(k && v) map[k.toUpperCase()] = v.toUpperCase();
+  }
+  const interval = Math.max(1, parseInt(map.INTERVAL || "1", 10) || 1);
+  let desc = "周期";
+  if(map.FREQ === "DAILY") desc = interval > 1 ? ("每" + interval + "天") : "每日";
+  else if(map.FREQ === "WEEKLY"){
+    const days = (map.BYDAY || "").split(",").filter(Boolean);
+    if(days.join(",") === "MO,TU,WE,TH,FR" && interval === 1) desc = "工作日";
+    else {
+      const zh = days.map(d => weekNames[d] || d).join("、");
+      desc = interval > 1 ? ("每" + interval + "周" + (zh ? " 周" + zh : "")) : ("每周" + (zh || ""));
+    }
+  } else if(map.FREQ === "MONTHLY"){
+    if(map.BYMONTHDAY === "-1") desc = (interval > 1 ? ("每" + interval + "月") : "每月") + "最后一天";
+    else if(map.BYMONTHDAY) desc = (interval > 1 ? ("每" + interval + "月") : "每月") + map.BYMONTHDAY + "日";
+    else desc = interval > 1 ? ("每" + interval + "月") : "每月";
+  }
+  if(map.BYHOUR !== undefined){
+    const hh = String(map.BYHOUR).padStart(2, "0"), mm = String(map.BYMINUTE || "0").padStart(2, "0");
+    desc += " " + hh + ":" + mm;
+  }
+  return desc;
+}
+function parseFilesJson(raw){
+  try{
+    const arr = JSON.parse(raw || "[]");
+    if(!Array.isArray(arr)) return [];
+    return arr.filter(x => x && typeof x === "object" && x.name).map(x => ({name: String(x.name), href: String(x.href || "")}));
+  }catch{ return []; }
+}
+
 const taskStates = {
   collecting:["收件中","run"],queued:["排队中","run"],running:["执行中","run"],publishing:["发布中","run"],
   waiting_user:["等待补充","wait"],done:["已完成","done"],failed:["失败","late"],cancelled:["已取消","muted"]
 };
 const activeTaskSet = new Set(["collecting","queued","running","publishing","waiting_user"]);
+const issueTaskSet = new Set(["failed","waiting_user"]);
 
-if(data.generated_at) get("hero-badges").prepend(el("span", "快照更新于 " + new Date(data.generated_at).toLocaleString(), "meta-pill"));
-const openCount = todos.filter(isOpenTodo).length, lateCount = todos.filter(isLate).length;
+const themeModes = ["auto", "light", "dark"];
+const themeLabels = {auto:"外观：自动", light:"外观：亮色", dark:"外观：暗色"};
+function applyTheme(mode){
+  const m = themeModes.includes(mode) ? mode : "auto";
+  if(m === "auto") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.setAttribute("data-theme", m);
+  get("theme-toggle").textContent = themeLabels[m];
+  try{ localStorage.setItem("dt_board_theme", m); }catch{}
+}
+(function initTheme(){
+  let saved = "auto";
+  try{ saved = localStorage.getItem("dt_board_theme") || "auto"; }catch{}
+  applyTheme(saved);
+})();
+get("theme-toggle").onclick = () => {
+  const cur = document.documentElement.getAttribute("data-theme") || "auto";
+  applyTheme(themeModes[(themeModes.indexOf(cur) + 1) % themeModes.length]);
+};
+get("print-btn").onclick = () => window.print();
+
+if(!hasBoardData) get("missing-data").hidden = false;
+if(data.generated_at){
+  const dt = new Date(data.generated_at);
+  const label = Number.isNaN(dt.getTime()) ? String(data.generated_at) : dt.toLocaleString();
+  get("hero-badges").prepend(el("span", "快照更新于 " + label, "meta-pill"));
+}
+
+const openCount = todos.filter(isOpenTodo).length;
+const pendingConfirmCount = todos.filter(t => normTodoStatus(t.status) === "[待确认时间]").length;
+const lateCount = todos.filter(isLate).length;
 const doneTasks = tasks.filter(t => t.status === "done").length;
-const versionCount = tasks.reduce((n, t) => n + (t.versions ? t.versions.length : 0), 0);
+const issueTasksCount = tasks.filter(t => issueTaskSet.has(t.status)).length;
+const versionCount = tasks.reduce((n, t) => n + (Array.isArray(t.versions) ? t.versions.length : 0), 0);
+const issueDeliveries = deliveries.filter(d => d && (d.status === "unknown" || d.status === "failed"));
+const unknownDeliveries = issueDeliveries.filter(d => d.status === "unknown").length;
 
 get("kpi-todo-val").textContent = String(openCount);
-get("kpi-todo-note").textContent = lateCount ? ("其中 " + lateCount + " 项已逾期") : "进度清爽";
-if(lateCount) get("kpi-todo").classList.add("warn-glow");
+if(lateCount){
+  get("kpi-todo-note").textContent = "其中 " + lateCount + " 项已逾期" + (pendingConfirmCount ? (" · " + pendingConfirmCount + " 项待确认") : "");
+  get("kpi-todo").classList.add("warn-glow");
+}else if(pendingConfirmCount){
+  get("kpi-todo-note").textContent = "其中 " + pendingConfirmCount + " 项待确认时间";
+}
 get("kpi-task-val").textContent = String(tasks.length);
-get("kpi-task-note").textContent = "已完成 " + doneTasks + " 项";
+get("kpi-task-note").textContent = "已完成 " + doneTasks + " 项" + (issueTasksCount ? (" · " + issueTasksCount + " 项需关注") : "");
 get("kpi-ver-val").textContent = String(versionCount);
 
-let todoFilter = "all", taskFilter = "all";
+if(issueDeliveries.length){
+  get("kpi-deliv").hidden = false;
+  get("kpi-deliv-val").textContent = String(issueDeliveries.length);
+  get("kpi-deliv-note").textContent = (unknownDeliveries ? ("未知态 " + unknownDeliveries + " 条 · ") : "") + "请前往工作台核对";
+  get("delivery-alerts").hidden = false;
+  get("delivery-count").textContent = issueDeliveries.length + " 条告警";
+  get("deliveries").replaceChildren(...issueDeliveries.map(d => {
+    const isUnknown = d.status === "unknown";
+    const card = el("article", "", "item " + (isUnknown ? "item-warn" : "item-fail"));
+    const top = el("div", "", "row-top"), badges = el("div", "", "meta-row");
+    badges.style.marginTop = "0";
+    badges.append(
+      el("span", isUnknown ? "状态未知 · 待核对" : "投递失败", "pill " + (isUnknown ? "wait" : "late")),
+      el("span", String(d.chat_key || "本地通道"), "pill muted")
+    );
+    top.append(badges, el("span", fmtStamp(d.updated_at, true), "meta-pill"));
+    card.append(top, el("div", d.text_body || "（无正文内容）", "d-body"));
+    const files = parseFilesJson(d.files_json);
+    if(files.length){
+      const row = el("div", "", "meta-row");
+      for(const f of files){
+        const [ext, extCls] = extInfo(f.name);
+        const tag = el("span", "", "file-tag");
+        tag.append(el("span", ext, "ext " + extCls), document.createTextNode(f.name));
+        row.append(tag);
+      }
+      card.append(row);
+    }
+    return card;
+  }));
+}
+
+let todoFilter = "all", taskFilter = "all", query = "";
 function makeTabs(id, items, cur, onPick){
   get(id).replaceChildren(...items.map(([k, label, count]) => {
     const b = el("button", label + " " + count, "tab" + (k === cur ? " active" : ""));
@@ -176,47 +458,122 @@ function makeTabs(id, items, cur, onPick){
     b.onclick = () => onPick(k); return b;
   }));
 }
+function matchesQuery(parts){
+  if(!query) return true;
+  return parts.some(p => p && String(p).toLowerCase().includes(query));
+}
+function renderEmpty(container, msg, showReset){
+  const box = el("div", "", "empty-box");
+  box.append(el("div", msg));
+  if(showReset){
+    const reset = el("button", "重置筛选条件", "empty-reset");
+    reset.type = "button";
+    reset.onclick = () => {
+      todoFilter = "all"; taskFilter = "all"; query = "";
+      get("search").value = ""; get("search-clear").hidden = true;
+      renderAll();
+    };
+    box.append(reset);
+  }
+  container.replaceChildren(box);
+}
 
 function renderTodos(){
-  const list = todoFilter === "open" ? todos.filter(isOpenTodo) : todoFilter === "late" ? todos.filter(isLate) : todos;
-  makeTabs("todo-tabs", [["all","全部",todos.length],["open","待处理",openCount],["late","逾期",lateCount]], todoFilter, k => { todoFilter = k; renderTodos(); });
-  if(!list.length){ get("todos").replaceChildren(el("div", todoFilter === "late" ? "太棒了，当前没有逾期待办" : "暂无符合条件的待办", "empty")); return; }
-  get("todos").replaceChildren(...list.map(t => {
+  const qTodos = todos.filter(t => matchesQuery([t.id, t.title, normTodoStatus(t.status), t.due, parseRRule(t.rrule)]));
+  const qOpen = qTodos.filter(isOpenTodo), qLate = qTodos.filter(isLate), qRecur = qTodos.filter(t => Boolean(t.rrule));
+  const list = todoFilter === "open" ? qOpen : todoFilter === "late" ? qLate : todoFilter === "recur" ? qRecur : qTodos;
+  makeTabs("todo-tabs", [
+    ["all","全部",qTodos.length],
+    ["open","待处理",qOpen.length],
+    ["late","逾期",qLate.length],
+    ["recur","周期",qRecur.length]
+  ], todoFilter, k => { todoFilter = k; renderTodos(); });
+
+  const container = get("todos");
+  if(!list.length){
+    const isFiltered = Boolean(query) || todoFilter !== "all";
+    const msg = !todos.length ? "暂无待办记录"
+      : todoFilter === "late" && !query ? "太棒了，当前没有逾期待办" : "暂无符合条件的待办";
+    renderEmpty(container, msg, isFiltered);
+    return list.length;
+  }
+  container.replaceChildren(...list.map(t => {
+    const st = normTodoStatus(t.status);
     const row = el("article", "", "item" + (!isOpenTodo(t) ? " done-item" : "")), top = el("div", "", "row-top"), title = el("div", "", "title");
-    title.append(el("span", "#" + t.id, "tid"), document.createTextNode(t.title));
-    const stCls = t.status === "已完成" ? "done" : t.status === "[待确认时间]" ? "wait" : t.status === "已取消" ? "muted" : "run";
-    top.append(title, el("span", t.status, "pill " + stCls)); row.append(top);
+    title.append(el("span", "#" + t.id, "tid"), document.createTextNode(String(t.title || "")));
+    const stCls = st === "已完成" ? "done" : st === "[待确认时间]" ? "wait" : st === "已取消" ? "muted" : "run";
+    top.append(title, el("span", st, "pill " + stCls)); row.append(top);
     const meta = el("div", "", "meta-row");
-    if(t.status !== "[待确认时间]" && t.due) meta.append(el("span", "截止 " + t.due));
-    if(isLate(t)) meta.append(el("span", "逾期", "pill late"));
-    if(t.rrule) meta.append(el("span", "🔁 周期", "pill muted"));
+    const dueStr = t.due || fmtStamp(t.due_at, !t.all_day);
+    if(st !== "[待确认时间]" && dueStr) meta.append(el("span", "截止 " + dueStr));
+    if(t.all_day) meta.append(el("span", "全天", "pill muted"));
+    if(isLate(t)) meta.append(el("span", "已逾期", "pill late"));
+    if(t.rrule) meta.append(el("span", "🔁 " + parseRRule(t.rrule), "pill muted"));
+    if(t.rrule && t.rrule_anchor_at) meta.append(el("span", "锚点 " + fmtStamp(t.rrule_anchor_at, false), "pill anchor"));
+    if(t.rrule && t.rrule_due_at && t.rrule_due_at !== t.due_at){
+      meta.append(el("span", "本期顺延（原 " + fmtStamp(t.rrule_due_at, !t.rrule_all_day) + "）", "pill wait"));
+    }
     if(t.priority === "high") meta.append(el("span", "高优", "pill high"));
     if(meta.childNodes.length) row.append(meta);
     return row;
   }));
+  return list.length;
 }
 
 function renderTasks(){
-  const runList = tasks.filter(t => activeTaskSet.has(t.status)), doneList = tasks.filter(t => t.status === "done");
-  const list = taskFilter === "done" ? doneList : taskFilter === "active" ? runList : tasks;
-  makeTabs("task-tabs", [["all","全部",tasks.length],["done","已完成",doneList.length],["active","进行中",runList.length]], taskFilter, k => { taskFilter = k; renderTasks(); });
-  if(!list.length){ get("tasks").replaceChildren(el("div", "暂无符合条件的任务", "empty")); return; }
-  get("tasks").replaceChildren(...list.map(task => {
-    const row = el("article", "", "item"), top = el("div", "", "row-top"), title = el("div", "", "title");
-    title.append(el("span", "T" + String(task.id).padStart(3, "0"), "tid"), document.createTextNode(task.title));
-    const [label, cls] = taskStates[task.status] || [task.status, "muted"];
+  const qTasks = tasks.filter(task => {
+    const vers = Array.isArray(task.versions) ? task.versions : [];
+    const fileNames = vers.flatMap(v => (v.files || []).map(f => f.name));
+    const [label] = taskStates[task.status] || [task.status];
+    return matchesQuery([task.id, "T" + String(task.id).padStart(3, "0"), task.title, label, ...fileNames]);
+  });
+  const runList = qTasks.filter(t => activeTaskSet.has(t.status));
+  const doneList = qTasks.filter(t => t.status === "done");
+  const issueList = qTasks.filter(t => issueTaskSet.has(t.status));
+  const list = taskFilter === "done" ? doneList : taskFilter === "active" ? runList : taskFilter === "issue" ? issueList : qTasks;
+  makeTabs("task-tabs", [
+    ["all","全部",qTasks.length],
+    ["active","进行中",runList.length],
+    ["done","已完成",doneList.length],
+    ["issue","异常/待补",issueList.length]
+  ], taskFilter, k => { taskFilter = k; renderTasks(); });
+
+  const container = get("tasks");
+  if(!list.length){
+    renderEmpty(container, tasks.length ? "暂无符合条件的任务" : "暂无任务与成品记录", Boolean(query) || taskFilter !== "all");
+    return list.length;
+  }
+  container.replaceChildren(...list.map(task => {
+    const row = el("article", "", "item" + (task.status === "failed" ? " item-fail" : ""));
+    const top = el("div", "", "row-top"), title = el("div", "", "title");
+    title.append(el("span", "T" + String(task.id).padStart(3, "0"), "tid"), document.createTextNode(String(task.title || "")));
+    const [label, cls] = taskStates[task.status] || [task.status || "未知", "muted"];
     top.append(title, el("span", label, "pill " + cls)); row.append(top);
     const vers = Array.isArray(task.versions) ? task.versions : [];
+    if(vers.length || task.updated_at){
+      const meta = el("div", "", "meta-row");
+      if(vers.length) meta.append(el("span", vers.map(v => "v" + v.version).join(" → "), "chain"));
+      if(task.updated_at) meta.append(el("span", "更新 " + fmtStamp(task.updated_at, true)));
+      row.append(meta);
+    }
     if(vers.length){
-      const meta = el("div", "", "meta-row"); meta.append(el("span", vers.map(v => "v" + v.version).join(" → "), "chain")); row.append(meta);
       const vList = el("div", "", "ver-list");
       for(const v of vers){
-        const vRow = el("div", "", "ver-row"); vRow.append(el("span", "v" + v.version, "ver-tag"));
-        for(const f of (v.files || [])){
-          if(f.href && f.href.startsWith("./artifacts/")){
-            const [ext, extCls] = extInfo(f.name), a = el("a", "", "art-link");
-            a.href = f.href; a.target = "_blank"; a.rel = "noopener";
-            a.append(el("span", ext, "ext " + extCls), document.createTextNode(f.name)); vRow.append(a);
+        const vRow = el("div", "", "ver-row");
+        vRow.append(el("span", "v" + v.version, "ver-tag"));
+        if(v.day) vRow.append(el("span", v.day, "ver-day"));
+        for(const f of (Array.isArray(v.files) ? v.files : [])){
+          const href = safeHref(f.href);
+          const [ext, extCls] = extInfo(f.name);
+          if(href){
+            const a = el("a", "", "art-link");
+            a.href = href; a.target = "_blank"; a.rel = "noopener";
+            a.append(el("span", ext, "ext " + extCls), document.createTextNode(String(f.name || "文件")));
+            vRow.append(a);
+          }else{
+            const tag = el("span", "", "file-tag");
+            tag.append(el("span", ext, "ext " + extCls), document.createTextNode(String(f.name || "文件")));
+            vRow.append(tag);
           }
         }
         vList.append(vRow);
@@ -225,20 +582,57 @@ function renderTasks(){
     }
     return row;
   }));
+  return list.length;
 }
 
-get("event-count").textContent = events.length + " 条记录";
-if(!events.length){ get("events").replaceChildren(el("div", "暂无动态记录", "empty")); }
-else{
+function renderEvents(){
+  const qEvents = events.filter(e => matchesQuery([e.date_local, e.time_local, e.markdown_line, e.kind]));
+  get("event-count").textContent = qEvents.length + " 条记录";
+  const container = get("events");
+  if(!qEvents.length){
+    renderEmpty(container, events.length ? "没有匹配的动态记录" : "暂无近期动态", Boolean(query));
+    return qEvents.length;
+  }
   const tl = el("div", "", "timeline");
-  for(const e of events){
-    const item = el("article", "", "tl-item");
-    item.append(el("div", e.date_local + " · " + e.time_local, "tl-time"), el("div", e.markdown_line, "tl-text"));
+  for(const e of qEvents){
+    const text = String(e.markdown_line || "");
+    const kind = String(e.kind || "");
+    const dotCls = (kind === "error" || text.includes("⚠️") || text.includes("失败")) ? " tl-err"
+      : (text.includes("unknown") || text.includes("未知") || text.includes("漏期")) ? " tl-warn"
+      : (kind === "todo_done" || text.includes("已完成")) ? " tl-ok" : "";
+    const item = el("article", "", "tl-item" + dotCls);
+    const tRow = el("div", "", "tl-time");
+    tRow.append(el("span", (e.date_local || "") + " · " + (e.time_local || "")));
+    if(kind) tRow.append(el("span", kind, "pill muted"));
+    item.append(tRow, el("div", text, "tl-text"));
     tl.append(item);
   }
-  get("events").replaceChildren(tl);
+  container.replaceChildren(tl);
+  return qEvents.length;
 }
-renderTodos(); renderTasks();
+
+function renderAll(){
+  const todoN = renderTodos();
+  const taskN = renderTasks();
+  const eventN = renderEvents();
+  get("filter-summary").textContent = query
+    ? ("匹配：" + todoN + " 待办 · " + taskN + " 任务 · " + eventN + " 动态")
+    : "显示全部记录";
+}
+
+get("search").oninput = e => {
+  query = e.target.value.trim().toLowerCase();
+  get("search-clear").hidden = !query;
+  renderAll();
+};
+get("search-clear").onclick = () => {
+  query = "";
+  get("search").value = "";
+  get("search-clear").hidden = true;
+  renderAll();
+};
+
+renderAll();
 </script>
 </body>
 </html>

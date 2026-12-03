@@ -1,7 +1,8 @@
-import asyncio, html, hmac, os, time
+import asyncio, html, hmac, json, os, time
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
+from urllib.parse import unquote
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -13,13 +14,19 @@ from pydantic import BaseModel
 from .db import SQL
 from .config import ASSETS, signed_path, preview_signature, safe_data_path, is_loopback_host, provider_access, provider_status
 from .llm import Router, http_client
-from .exporter import artifact_links, calendar_bytes
+from .exporter import BOARD_PREFIX, artifact_links, board_script, calendar_bytes, overdue_at
 from .ingest import store_attachment
 from .schemas import InboundEnvelope
 from .timeparse import try_handle_quick_command
 
 class ConnectionProbe(BaseModel):
     ok: Literal[True]
+
+async def json_object(req):
+    data = await req.json()
+    if not isinstance(data, dict):
+        raise web.HTTPBadRequest(text="请求体必须是 JSON 对象")
+    return data
 
 def create_app(inbox):
     cfg, db = inbox.cfg, inbox.db
@@ -31,10 +38,13 @@ def create_app(inbox):
         raise ValueError("非环回工作台需要 WEB_TOKEN")
     zone = ZoneInfo(cfg["app"]["timezone"])
     providers = cfg["providers"]
+    def has_token(req, secret):
+        supplied = req.headers.get("Authorization","").removeprefix("Bearer ") or req.query.get("token","")
+        return not secret or hmac.compare_digest(secret.encode(),supplied.encode())
+
     @web.middleware
     async def guard(req, handler):
         secret = (calendar if req.path=="/calendar.ics" else "") or token
-        supplied = req.headers.get("Authorization","").removeprefix("Bearer ") or req.query.get("token","")
         board = req.path in ("/board","/board-data.js")
         preview = req.path.startswith("/preview/")
         if preview or board and ("sig" in req.query or "exp" in req.query):
@@ -42,7 +52,7 @@ def create_app(inbox):
             if not (expiry.isascii() and expiry.isdigit() and len(expiry)<=12 and int(expiry)>time.time()
                     and hmac.compare_digest(preview_signature(root,req.path,expiry).encode(),req.query.get("sig","").encode())):
                 raise web.HTTPForbidden()
-        elif secret and not (local and board) and not hmac.compare_digest(secret.encode(),supplied.encode()):
+        elif not (local and board) and not has_token(req,secret):
             raise web.HTTPUnauthorized()
         if local and req.url.host not in ("localhost","127.0.0.1","::1",host):
             raise web.HTTPForbidden()
@@ -64,8 +74,11 @@ def create_app(inbox):
         versions = rows("SELECT task_id,version,artifacts_json FROM task_revisions WHERE staging_dir IS NULL ORDER BY version")
         for v in versions:
             v["files"] = artifact_links(root,v.pop("artifacts_json"))
+        todos = rows("SELECT id,title,status,due_at,all_day,rrule,seq FROM todos ORDER BY due_at")
+        for todo in todos:
+            todo["overdue_at"] = overdue_at(todo,zone)
         return web.json_response(dict(board=signed_path(cfg,"/board"),tasks=rows("SELECT id,title,status FROM tasks ORDER BY id DESC"),versions=versions,
-            todos=rows("SELECT id,title,status,due_at,rrule,seq FROM todos ORDER BY due_at"),
+            todos=todos,
             deliveries=rows(SQL["workbench_deliveries"]),
             keys={p:provider_status(v) for p,v in providers.items() if "cli" not in v},
             agents={p:provider_status(v) for p,v in providers.items() if "cli" in v},
@@ -78,7 +91,7 @@ def create_app(inbox):
             return web.json_response({"text":path.read_text("utf8")})
         if req.method!="POST":
             raise web.HTTPMethodNotAllowed(req.method,["GET","POST"])
-        value = (await req.json())["text"]
+        value = (await json_object(req))["text"]
         if not isinstance(value,str) or len(value)>64000:
             raise web.HTTPBadRequest()
         atomic_write(path,value)
@@ -98,7 +111,7 @@ def create_app(inbox):
                     elif part.name in ("text","msg_id"):
                         fields[part.name] = await part.text()
         else:
-            fields = await req.json()
+            fields = await json_object(req)
         if not fields.get("text") and not files:
             raise web.HTTPBadRequest(text="请输入任务或选择附件")
         env = InboundEnvelope(channel="web",chat_key="web:local",sender_id="local",msg_id=fields.get("msg_id") or uuid4().hex,
@@ -107,7 +120,7 @@ def create_app(inbox):
         return web.json_response({"result":getattr(result,"reply_text",result)})
     @routes.post("/api/todos/{id:\\d+}/action")
     async def action(req):
-        action = await req.json()
+        action = await json_object(req)
         with db.batch() as tx:
             row = tx.one("SELECT chat_key,seq FROM todos WHERE id=?", (req.match_info["id"],))
             if not row:
@@ -129,7 +142,7 @@ def create_app(inbox):
         return web.json_response({"result":"已忽略"})
     @routes.post("/api/config/keys")
     async def keys(req):
-        data = await req.json()
+        data = await json_object(req)
         ident = data["provider"]
         provider = providers[ident]
         if "cli" in provider:
@@ -163,14 +176,31 @@ def create_app(inbox):
     @routes.get("/board")
     async def board(req):
         page = (ASSETS/"看板.html").read_text("utf8")
-        if not local or req.query.get("sig"):
+        if "sig" in req.query or has_token(req,token):
             expiry = int(req.query["exp"]) if "exp" in req.query else None
             url = signed_path(cfg,"/board-data.js",expiry)
             page = page.replace("./board-data.js",html.escape(url,quote=True))
         return web.Response(text=page,content_type="text/html",headers={"Referrer-Policy":"no-referrer","Cache-Control":"no-store"})
     @routes.get("/board-data.js")
     async def board_data(req):
-        return web.FileResponse(safe_data_path(root,"board-data.js"),headers={"Cross-Origin-Resource-Policy":"same-origin","Cache-Control":"no-store"})
+        path = safe_data_path(root,"board-data.js")
+        headers = {"Cross-Origin-Resource-Policy":"same-origin","Cache-Control":"no-store"}
+        if "sig" not in req.query and not has_token(req,token):
+            return web.FileResponse(path,headers=headers)
+        expiry = int(req.query["exp"]) if "exp" in req.query else None
+        def sign_snapshot():
+            try:
+                script = path.read_text("utf8")
+            except FileNotFoundError:
+                raise web.HTTPNotFound()
+            board = json.loads(script.removeprefix(BOARD_PREFIX).rstrip().removesuffix(";"))
+            for task in board["tasks"]:
+                for version in task["versions"]:
+                    for file in version["files"]:
+                        relative = file["href"].removeprefix("./artifacts/")
+                        file["href"] = signed_path(cfg,"/preview/"+unquote(relative),expiry)
+            return board_script(board)
+        return web.Response(text=await asyncio.to_thread(sign_snapshot),content_type="application/javascript",headers=headers)
     @routes.get("/preview/{task:T[0-9]+}/{ver:v[0-9]+}/{name}",name="preview")
     @routes.get("/artifacts/{task:T[0-9]+}/{ver:v[0-9]+}/{name}")
     async def artifact(req):
